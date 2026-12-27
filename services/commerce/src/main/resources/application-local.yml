@@ -1,0 +1,8 @@
+# For running on the host: mvn spring-boot:run -Dspring-boot.run.profiles=local
+spring:
+  config:
+    import: file:../../.env[.properties]
+logging:
+  structured:
+    format:
+      console: ""

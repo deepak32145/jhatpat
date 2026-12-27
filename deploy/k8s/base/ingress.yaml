@@ -1,0 +1,19 @@
+# The cluster's default ingress controller is used; set ingressClassName in an overlay to choose another.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  tls:
+    - hosts: [jhatpat.example.com]
+      secretName: web-tls
+  rules:
+    - host: jhatpat.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: web, port: { number: 8080 } }

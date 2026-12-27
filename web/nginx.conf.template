@@ -1,0 +1,83 @@
+# The gateway: serves the web app and passes API calls to the services, all on one origin.
+
+# Only a proxy at this address may tell us the client's IP; from anyone else the header is ignored.
+set_real_ip_from ${REAL_IP_FROM};
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+
+# Set for whole neighbourhoods, not single people: mobile networks put many customers behind one address.
+limit_req_zone $binary_remote_addr zone=api:10m rate=100r/s;
+limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/s;
+limit_req_status 429;
+
+upstream identity { server ${IDENTITY_UPSTREAM}; keepalive 32; }
+upstream commerce { server ${COMMERCE_UPSTREAM}; keepalive 32; }
+upstream realtime { server ${REALTIME_UPSTREAM}; }
+
+map $http_upgrade $connection_upgrade { default upgrade; '' ''; }
+map $http_x_forwarded_proto $client_scheme { default $scheme; https https; }
+map $client_scheme $hsts { default ''; https 'max-age=31536000'; }
+
+server {
+    listen 8080;
+    server_tokens off;
+    root /usr/share/nginx/html;
+    client_max_body_size 256k;
+
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # Kept at this level only: an add_header inside a location would drop all of these there.
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header Permissions-Policy 'geolocation=(self), camera=(), microphone=()' always;
+    add_header Strict-Transport-Security $hsts always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://checkout.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; connect-src 'self' https://*.razorpay.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self' https://api.razorpay.com; frame-ancestors 'none'" always;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header X-Request-Id $request_id;
+    # Replaced, not appended to: services trust this one value as the client's address.
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $client_scheme;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 30s;
+
+    location = /healthz { access_log off; default_type text/plain; return 200 'ok'; }
+
+    location /api/identity/auth/ {
+        limit_req zone=auth burst=100 nodelay;
+        proxy_pass http://identity;
+    }
+    location /api/identity/ {
+        limit_req zone=api burst=200 nodelay;
+        proxy_pass http://identity;
+    }
+    # Webhooks come in bursts from a few addresses and are checked by signature.
+    location = /api/commerce/payments/webhook {
+        proxy_pass http://commerce;
+    }
+    location /api/commerce/ {
+        limit_req zone=api burst=200 nodelay;
+        proxy_pass http://commerce;
+    }
+    location /socket.io/ {
+        proxy_pass http://realtime;
+        proxy_read_timeout 90s;
+    }
+
+    location /assets/ {
+        expires 1y;
+        try_files $uri =404;
+    }
+    location / {
+        # The page itself must be checked each time, so that a release reaches everyone.
+        expires -1;
+        try_files $uri /index.html;
+    }
+}

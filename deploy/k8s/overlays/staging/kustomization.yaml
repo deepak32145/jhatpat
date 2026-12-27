@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jhatpat-staging
+resources: [../../base]
+configMapGenerator:
+  - { name: identity-config, behavior: merge, literals: [APP_ENV=staging] }
+  - { name: commerce-config, behavior: merge, literals: [APP_ENV=staging] }
+patches:
+  - target: { kind: Ingress, name: web }
+    patch: |
+      - { op: replace, path: /spec/rules/0/host, value: staging.jhatpat.example.com }
+      - { op: replace, path: /spec/tls/0/hosts/0, value: staging.jhatpat.example.com }

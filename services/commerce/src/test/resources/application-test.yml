@@ -1,0 +1,12 @@
+# The two connection values only satisfy placeholders; @ServiceConnection supplies the real addresses.
+COMMERCE_MONGO_URI: mongodb://replaced
+REDIS_URL: redis://replaced
+JWKS_URL: http://localhost/unused-in-tests
+LOG_FORMAT: ""
+app:
+  env: development
+  seed-demo-data: true
+  demo-ride: true
+  routing-url: ""
+  jobs-interval: 1h
+  outbox-interval: 100ms

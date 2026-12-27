@@ -1,0 +1,6 @@
+version: 2
+updates:
+  - { package-ecosystem: npm, directories: [/web, /services/identity, /services/realtime], schedule: { interval: weekly }, groups: { npm: { update-types: [minor, patch] } } }
+  - { package-ecosystem: maven, directory: /services/commerce, schedule: { interval: weekly } }
+  - { package-ecosystem: docker, directories: [/web, /services/identity, /services/realtime, /services/commerce], schedule: { interval: weekly } }
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly } }

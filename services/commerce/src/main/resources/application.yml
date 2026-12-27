@@ -1,0 +1,64 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  forward-headers-strategy: native
+  tomcat:
+    keep-alive-timeout: 75s
+    threads:
+      max: 100
+spring:
+  application:
+    name: commerce
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  mongodb:
+    uri: ${COMMERCE_MONGO_URI}
+  data:
+    redis:
+      url: ${REDIS_URL}
+      timeout: 3s
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${JWKS_URL}
+          issuer-uri: ${JWT_ISSUER:jhatpat-identity}
+          audiences: ${JWT_AUDIENCE:jhatpat}
+          jws-algorithms: RS256
+  task:
+    scheduling:
+      pool:
+        size: 4
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,mongo
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+app:
+  env: ${APP_ENV:development}
+  seed-demo-data: ${SEED_DEMO_DATA:false}
+  # Riders drive a simulated scooter instead of sharing their real position.
+  demo-ride: ${DEMO_RIDE:false}
+  # An OSRM server. Empty: approximate routes without roads.
+  routing-url: ${ROUTING_URL:}
+  pricing:
+    delivery-fee: 2500
+    free-delivery-from: 19900
+    handling-fee: 400
+  payment:
+    provider: ${PAYMENT_PROVIDER:mock}
+    window: 10m
+    razorpay-key-id: ${RAZORPAY_KEY_ID:}
+    razorpay-key-secret: ${RAZORPAY_KEY_SECRET:}
+    razorpay-webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}

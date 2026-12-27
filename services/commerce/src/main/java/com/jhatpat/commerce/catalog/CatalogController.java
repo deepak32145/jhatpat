@@ -1,0 +1,76 @@
+package com.jhatpat.commerce.catalog;
+
+import com.jhatpat.commerce.common.ApiException;
+import java.time.Duration;
+import java.util.List;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/commerce")
+class CatalogController {
+    private final CatalogService catalog;
+
+    CatalogController(CatalogService catalog) {
+        this.catalog = catalog;
+    }
+
+    record StoreView(String id, String name, String area, String city, double lat, double lng, int radiusMeters) {
+        static StoreView of(Store s) {
+            return new StoreView(s.id(), s.name(), s.area(), s.city(), s.location().getY(), s.location().getX(), s.radiusMeters());
+        }
+    }
+
+    record NearestView(StoreView store, int etaMinutes) {}
+
+    @GetMapping("/stores")
+    ResponseEntity<List<StoreView>> stores() {
+        return cached(Duration.ofMinutes(5), catalog.stores().stream().map(StoreView::of).toList());
+    }
+
+    @GetMapping("/stores/nearest")
+    NearestView nearest(@RequestParam double lat, @RequestParam double lng) {
+        if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) {
+            throw ApiException.badRequest("BAD_LOCATION", "That location is not valid.");
+        }
+        var found = catalog.nearest(lat, lng);
+        return new NearestView(StoreView.of(found.store()), found.etaMinutes());
+    }
+
+    @GetMapping("/categories")
+    ResponseEntity<List<Category>> categories() {
+        return cached(Duration.ofMinutes(5), catalog.categories());
+    }
+
+    @GetMapping("/stores/{storeId}/home")
+    ResponseEntity<List<CatalogService.Section>> home(@PathVariable String storeId) {
+        return cached(Duration.ofSeconds(15), catalog.home(storeId));
+    }
+
+    @GetMapping("/stores/{storeId}/products")
+    ResponseEntity<CatalogService.Page> products(
+            @PathVariable String storeId,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "24") int size) {
+        if (page < 0 || page > 1000 || size < 1 || size > 60 || (q != null && q.length() > 80)) {
+            throw ApiException.badRequest("BAD_REQUEST", "Invalid request.");
+        }
+        return cached(Duration.ofSeconds(15), catalog.products(storeId, category, q, page, size));
+    }
+
+    @GetMapping("/stores/{storeId}/products/{productId}")
+    CatalogService.Item product(@PathVariable String storeId, @PathVariable String productId) {
+        return catalog.product(storeId, productId);
+    }
+
+    private static <T> ResponseEntity<T> cached(Duration age, T body) {
+        return ResponseEntity.ok().cacheControl(CacheControl.maxAge(age).cachePublic()).body(body);
+    }
+}

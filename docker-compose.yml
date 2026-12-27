@@ -1,0 +1,99 @@
+# The whole system on one computer. MongoDB and Redis have no password here, so every port is bound to
+# this computer only. For a real deployment see deploy/k8s.
+name: jhatpat
+
+x-service: &service
+  restart: unless-stopped
+  env_file: .env
+  security_opt: ['no-new-privileges:true']
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+
+services:
+  mongo:
+    image: mongo:8
+    # Transactions need a replica set, even with a single member.
+    command: [--replSet, rs0, --bind_ip_all, --wiredTigerCacheSizeGB, '0.25']
+    ports: ['127.0.0.1:27017:27017']
+    volumes: ['mongo:/data/db']
+    mem_limit: 768m
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }) }
+          quit(db.hello().isWritablePrimary ? 0 : 1)
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 128mb, --maxmemory-policy, noeviction]
+    ports: ['127.0.0.1:6379:6379']
+    volumes: ['redis:/data']
+    mem_limit: 192m
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+
+  identity:
+    <<: *service
+    build: services/identity
+    environment:
+      PORT: 4000
+      IDENTITY_MONGO_URI: mongodb://mongo:27017/identity?replicaSet=rs0
+      REDIS_URL: redis://redis:6379
+    mem_limit: 256m
+    depends_on: &data
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  commerce:
+    <<: *service
+    build: services/commerce
+    environment:
+      PORT: 8080
+      COMMERCE_MONGO_URI: mongodb://mongo:27017/commerce?replicaSet=rs0
+      REDIS_URL: redis://redis:6379
+      JWKS_URL: &jwks http://identity:4000/api/identity/.well-known/jwks.json
+    mem_limit: 640m
+    depends_on: *data
+
+  realtime:
+    <<: *service
+    build: services/realtime
+    environment:
+      PORT: 4000
+      REDIS_URL: redis://redis:6379
+      JWKS_URL: *jwks
+    mem_limit: 256m
+    depends_on:
+      redis: { condition: service_healthy }
+
+  web:
+    restart: unless-stopped
+    build:
+      context: web
+      args:
+        VITE_MAP_TILE_URL: ${VITE_MAP_TILE_URL:-}
+    environment:
+      IDENTITY_UPSTREAM: identity:4000
+      COMMERCE_UPSTREAM: commerce:8080
+      REALTIME_UPSTREAM: realtime:4000
+    read_only: true
+    tmpfs: [/tmp, '/etc/nginx/conf.d:uid=101']
+    ports: ['127.0.0.1:${WEB_PORT:-3000}:8080']
+    mem_limit: 128m
+    depends_on:
+      identity: { condition: service_healthy }
+      commerce: { condition: service_healthy }
+      realtime: { condition: service_healthy }
+
+volumes:
+  mongo:
+  redis:

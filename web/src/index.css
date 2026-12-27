@@ -1,0 +1,44 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/figtree';
+
+@theme {
+  --font-sans: 'Figtree Variable', system-ui, sans-serif;
+  --color-ink: #1f1a24;
+  --color-muted: #655f6d;
+  --color-line: #e4e1e8;
+  --color-ground: #f6f5f8;
+  --color-beet: #8f1d4f;
+  --color-beet-dark: #701339;
+  --color-beet-tint: #fbeaf1;
+  --color-leaf: #1c6b3f;
+  --color-leaf-tint: #e4f4ea;
+  --color-alert: #a8261b;
+  --color-alert-tint: #fdecea;
+}
+
+@layer base {
+  html { scroll-padding-top: 8rem; }
+  body { @apply bg-ground text-ink font-sans antialiased; }
+  button, [role='button'], summary { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--color-beet); outline-offset: 2px; }
+  dialog { margin: auto; }
+  dialog::backdrop { background: rgb(31 26 36 / 0.5); }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-beet px-5 font-semibold text-white
+      transition-colors hover:bg-beet-dark disabled:opacity-50;
+  }
+  .btn-quiet {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-white px-4
+      font-semibold transition-colors hover:border-beet hover:text-beet disabled:opacity-50;
+  }
+  .field { @apply min-h-11 w-full rounded-xl border border-line bg-white px-3; }
+  .panel { @apply rounded-2xl bg-white p-4 sm:p-5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}

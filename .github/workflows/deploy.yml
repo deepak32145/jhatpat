@@ -1,0 +1,42 @@
+name: Deploy
+on:
+  workflow_call:
+    inputs:
+      environment: { type: string, required: true }
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Add required reviewers to the "production" environment to approve each release by hand.
+    environment: ${{ inputs.environment }}
+    env:
+      NAMESPACE: jhatpat-${{ inputs.environment }}
+      OVERLAY: deploy/k8s/overlays/${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Connect to the cluster
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/kubeconfig"
+          echo "$KUBECONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+      - name: Apply
+        run: |
+          cd "$OVERLAY"
+          for s in identity commerce realtime web; do
+            kustomize edit set image "jhatpat/$s=ghcr.io/${GITHUB_REPOSITORY,,}/$s:${GITHUB_SHA}"
+          done
+          kubectl apply -k .
+      - name: Wait, and roll back if the release does not start
+        run: |
+          for s in identity commerce realtime web; do
+            if ! kubectl -n "$NAMESPACE" rollout status "deployment/$s" --timeout=180s; then
+              kubectl -n "$NAMESPACE" get pods
+              for d in identity commerce realtime web; do kubectl -n "$NAMESPACE" rollout undo "deployment/$d" || true; done
+              exit 1
+            fi
+          done
