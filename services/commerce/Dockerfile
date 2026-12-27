@@ -6,7 +6,7 @@ COPY src/main ./src/main
 RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -q package -Dmaven.test.skip=true \
     && java -Djarmode=tools -jar target/commerce.jar extract --layers --launcher --destination layers
 
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN addgroup -g 1000 app && adduser -D -u 1000 -G app app
 WORKDIR /app
 COPY --from=build /app/layers/dependencies/ ./
