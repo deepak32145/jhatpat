@@ -26,6 +26,11 @@ export function HomePage() {
         <button type="button" className="btn mt-6" onClick={() => setDialogOpen(true)}>
           Choose location
         </button>
+        <p className="mt-4">
+          <Link to="/stores" className="font-semibold text-beet underline">
+            See all stores on the map
+          </Link>
+        </p>
       </section>
     );
   }
@@ -45,7 +50,12 @@ export function HomePage() {
   const nameOf = (id: string) => categories.data.find((c) => c.id === id)?.name ?? id;
   return (
     <div className="space-y-10">
-      <h1 className="sr-only">Shop from {store.name}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">{store.name} store</h1>
+        <Link to="/stores" className="btn-quiet">
+          Change store
+        </Link>
+      </div>
       <nav aria-label="Categories">
         <ul className="grid grid-cols-4 gap-3 lg:grid-cols-8">
           {categories.data.map((c) => (

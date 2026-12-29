@@ -16,10 +16,13 @@ import { CheckoutPage } from './pages/CheckoutPage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
 import { ListingPage } from './pages/ListingPage.tsx';
 import { OrderPage } from './pages/OrderPage.tsx';
+import { OrdersPage } from './pages/OrdersPage.tsx';
 import { ProductPage } from './pages/ProductPage.tsx';
+import { StoresPage } from './pages/StoresPage.tsx';
 
 // Customers never need these, so they are separate downloads.
 const RiderPage = lazy(() => import('./pages/RiderPage.tsx'));
+const EarningsPage = lazy(() => import('./pages/EarningsPage.tsx'));
 const AdminPage = lazy(() => import('./pages/AdminPage.tsx'));
 
 export function App() {
@@ -39,14 +42,17 @@ export function App() {
         <Route index element={<HomePage />} />
         <Route path="category/:categoryId" element={<ListingPage />} />
         <Route path="search" element={<ListingPage />} />
+        <Route path="stores" element={<StoresPage />} />
         <Route path="product/:productId" element={<ProductPage />} />
         <Route element={<SignedIn />}>
           <Route path="checkout" element={<CheckoutPage />} />
+          <Route path="orders" element={<OrdersPage />} />
           <Route path="orders/:orderId" element={<OrderPage />} />
           <Route path="account" element={<AccountPage />} />
         </Route>
         <Route element={<SignedIn role="RIDER" />}>
           <Route path="rider" element={<RiderPage />} />
+          <Route path="rider/earnings" element={<EarningsPage />} />
         </Route>
         <Route element={<SignedIn role="ADMIN" />}>
           <Route path="admin" element={<AdminPage />} />

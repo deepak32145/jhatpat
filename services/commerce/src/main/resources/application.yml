@@ -50,12 +50,20 @@ app:
   seed-demo-data: ${SEED_DEMO_DATA:false}
   # Riders drive a simulated scooter instead of sharing their real position.
   demo-ride: ${DEMO_RIDE:false}
+  # Ignores the stores' delivery areas: the nearest store takes every order.
+  deliver-anywhere: ${DELIVER_ANYWHERE:false}
   # An OSRM server. Empty: approximate routes without roads.
   routing-url: ${ROUTING_URL:}
+  # A Photon server for address search. Empty: people use the map only.
+  places-url: ${PLACES_URL:}
+  # A Nominatim server, asked when Photon does not answer.
+  places-backup-url: ${PLACES_BACKUP_URL:}
   pricing:
     delivery-fee: 2500
     free-delivery-from: 19900
     handling-fee: 400
+    rider-per-delivery: ${RIDER_PAY_PER_DELIVERY:2000}
+    rider-per-km: ${RIDER_PAY_PER_KM:600}
   payment:
     provider: ${PAYMENT_PROVIDER:mock}
     window: 10m

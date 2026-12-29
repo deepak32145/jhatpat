@@ -10,7 +10,7 @@ import java.util.List;
 record OrderView(
         String id, String number, OrderStatus status, List<Order.StatusChange> history, List<Order.Line> items,
         Order.Bill bill, String couponCode, Order.Address address, Order.StoreRef store, Order.Customer customer,
-        Order.Rider rider, PaymentMethod paymentMethod, PaymentStatus paymentStatus, Checkout checkout,
+        Order.Rider rider, Route.Point tripStart, Order.Pickup pickup, PaymentMethod paymentMethod, PaymentStatus paymentStatus, Checkout checkout,
         String deliveryCode, Instant createdAt, Instant etaAt, boolean cancellable, String cancelReason) {
 
     /** Everything the browser needs to open the payment screen. */
@@ -31,7 +31,7 @@ record OrderView(
 
     private static OrderView of(Order o, Checkout checkout, String deliveryCode, boolean cancellable) {
         return new OrderView(o.id(), o.number(), o.status(), o.history(), o.items(), o.bill(), o.couponCode(),
-                o.address(), o.store(), o.customer(), o.rider(), o.payment().method(), o.payment().status(), checkout,
+                o.address(), o.store(), o.customer(), o.rider(), o.tripStart(), o.pickup(), o.payment().method(), o.payment().status(), checkout,
                 deliveryCode, o.createdAt(), o.createdAt().plusSeconds(o.etaMinutes() * 60L), cancellable, o.cancelReason());
     }
 }

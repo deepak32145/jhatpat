@@ -82,9 +82,16 @@ public class DemoData implements ApplicationRunner {
                 .forEach(this::add);
 
         var stores = List.of(
-                new Store("ggn-sector-45", "Sector 45", "Sector 45", "Gurugram", new GeoJsonPoint(77.0667, 28.4430), 5000, true),
-                new Store("ggn-cyber-city", "Cyber City", "DLF Cyber City", "Gurugram", new GeoJsonPoint(77.0890, 28.4949), 4000, true),
-                new Store("del-saket", "Saket", "Saket", "New Delhi", new GeoJsonPoint(77.2167, 28.5245), 5000, true));
+                store("ggn-sector-45", "Sector 45", "Sector 45", "Gurugram", 28.4430, 77.0667, 5000),
+                store("ggn-cyber-city", "Cyber City", "DLF Cyber City", "Gurugram", 28.4949, 77.0890, 4000),
+                store("ggn-sohna-road", "Sohna Road", "Sohna Road", "Gurugram", 28.4089, 77.0420, 5000),
+                store("ggn-sector-14", "Sector 14", "Sector 14", "Gurugram", 28.4729, 77.0440, 4000),
+                store("del-saket", "Saket", "Saket", "New Delhi", 28.5245, 77.2167, 5000),
+                store("del-patel-nagar", "Patel Nagar", "West Patel Nagar", "New Delhi", 28.6500, 77.1700, 5000),
+                store("del-connaught-place", "Connaught Place", "Connaught Place", "New Delhi", 28.6315, 77.2167, 4000),
+                store("del-dwarka", "Dwarka", "Dwarka Sector 10", "New Delhi", 28.5921, 77.0460, 6000),
+                store("del-lajpat-nagar", "Lajpat Nagar", "Lajpat Nagar", "New Delhi", 28.5677, 77.2433, 5000),
+                store("noida-sector-18", "Noida Sector 18", "Sector 18", "Noida", 28.5700, 77.3260, 6000));
         stores.forEach(this::add);
 
         add(new Coupon("WELCOME50", "₹50 off your first order above ₹199", 19900, 5000, 0, 5000, true, true));
@@ -98,13 +105,18 @@ public class DemoData implements ApplicationRunner {
             add(new Product(id, f[1], f[2], f[0], f[3], f[1] + " from " + f[2] + ", " + f[3] + ".", f[4], null, true,
                     popularity--, Product.tokens(f[1], f[2], f[0], f[7])));
             for (Store s : stores) {
-                // A few gaps make the out-of-stock state visible.
-                int stock = Math.floorMod((s.id() + id).hashCode(), 17) == 0 ? 0 : 60;
+                // Every store has its own stock. A few gaps make the out-of-stock state visible.
+                int hash = (s.id() + id).hashCode();
+                int stock = Math.floorMod(hash, 17) == 0 ? 0 : 20 + Math.floorMod(hash, 60);
                 add(new Inventory(Inventory.key(s.id(), id), s.id(), id,
                         Long.parseLong(f[5]) * 100, Long.parseLong(f[6]) * 100, stock));
             }
         }
         log.info("Demo data is in place");
+    }
+
+    private static Store store(String id, String name, String area, String city, double lat, double lng, int radiusMeters) {
+        return new Store(id, name, area, city, new GeoJsonPoint(lng, lat), radiusMeters, true);
     }
 
     private void add(Object document) {

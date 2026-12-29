@@ -1,6 +1,7 @@
 package com.jhatpat.commerce.order;
 
 import com.jhatpat.commerce.common.ApiException;
+import com.jhatpat.commerce.common.Period;
 import com.jhatpat.commerce.order.Order.PaymentMethod;
 import com.jhatpat.commerce.order.PricingService.Cart;
 import com.jhatpat.commerce.payment.PaymentGateway;
@@ -10,6 +11,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -75,8 +77,14 @@ class OrderController {
     }
 
     @GetMapping("/orders")
-    List<OrderView> mine(@AuthenticationPrincipal Jwt user, @RequestParam(defaultValue = "0") int page) {
-        return orders.forCustomer(user.getSubject(), Math.clamp(page, 0, 1000), 20).stream()
+    List<OrderView> mine(
+            @AuthenticationPrincipal Jwt user,
+            @RequestParam(defaultValue = "") String q,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to,
+            @RequestParam(defaultValue = "0") int page) {
+        if (q.length() > 80) throw ApiException.badRequest("BAD_SEARCH", "That search is too long.");
+        return orders.forCustomer(user.getSubject(), q, new Period(from, to), Math.clamp(page, 0, 1000), 20).stream()
                 .map(o -> OrderView.forCustomer(o, gateway))
                 .toList();
     }
@@ -87,8 +95,9 @@ class OrderController {
     }
 
     @GetMapping("/orders/{id}/route")
-    Route route(@AuthenticationPrincipal Jwt user, @PathVariable String id) {
-        return routes.forOrder(id, user.getSubject());
+    Route route(
+            @AuthenticationPrincipal Jwt user, @PathVariable String id, @RequestParam(defaultValue = "DELIVERY") Route.Leg leg) {
+        return routes.forOrder(id, user.getSubject(), leg);
     }
 
     @PostMapping("/orders/{id}/cancel")

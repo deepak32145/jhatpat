@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { PATEL_NAGAR, SECTOR_45, answerSearches } from './places.ts';
 
 // Runs against docker compose with the settings from .env.example.
 const OTP = '123456';
@@ -73,6 +74,7 @@ test('an order goes from the cart to the door', async ({ browser }) => {
 
   await customer.getByRole('button', { name: 'Choose location' }).first().click();
   await customer.getByRole('button', { name: /Sector 45/ }).click();
+  await customer.getByRole('button', { name: 'Shop from Sector 45' }).click();
   await customer.getByRole('searchbox').fill('chawal');
   await customer.getByRole('searchbox').press('Enter');
   await customer.getByRole('button', { name: 'Add Basmati Rice' }).click();
@@ -100,7 +102,18 @@ test('an order goes from the cart to the door', async ({ browser }) => {
   await customer.reload();
   await expect(status).toHaveText('Order placed');
 
-  // Updates must reach the customer by socket, well before the 15-second poll.
+  // The new order reaches riders before the store has touched it. All of this must arrive by socket, well before the
+  // 15-second poll.
+  const riderText = customer.getByTestId('rider-text');
+  await expect(riderText).toHaveText('Waiting for a rider to accept');
+  await rider.getByRole('link', { name: 'Deliveries' }).click();
+  await rider.getByRole('article').filter({ hasText: number }).getByRole('button', { name: 'Accept' }).click();
+  await expect(riderText).toHaveText(/has accepted the order/, { timeout: 4000 });
+  await rider.getByRole('button', { name: 'I am already at the store' }).click();
+  await expect(riderText).toHaveText(/is at the store/, { timeout: 4000 });
+  const pickUp = rider.getByRole('button', { name: 'I have picked up the order' });
+  await expect(pickUp).toBeDisabled();
+
   await admin.getByRole('link', { name: 'Active orders' }).click();
   const ticket = admin.getByRole('article').filter({ hasText: number });
   await expect(ticket).toContainText('Sector 45 store');
@@ -108,13 +121,10 @@ test('an order goes from the cart to the door', async ({ browser }) => {
   await expect(status).toHaveText('Packing your items', { timeout: 4000 });
   await ticket.getByRole('button', { name: 'Mark packed' }).click();
 
-  await rider.getByRole('link', { name: 'Deliveries' }).click();
-  await rider.getByRole('article').filter({ hasText: number }).getByRole('button', { name: 'Accept' }).click();
+  await pickUp.click({ timeout: 4000 });
   await expect(status).toHaveText('On the way', { timeout: 4000 });
-  await expect(customer.getByText('about to set off')).toBeVisible();
 
   // Riding: holding the accelerator moves the scooter on both screens.
-  await rider.getByRole('button', { name: 'Start trip' }).click();
   const covered = customer.getByTestId('distance-covered');
   await expect(covered).toHaveText('0 m');
   await rider.getByRole('button', { name: 'Accelerate' }).hover();
@@ -147,6 +157,74 @@ test('an order goes from the cart to the door', async ({ browser }) => {
   await rider.getByLabel(/Customer's delivery code/).fill(code);
   await rider.getByRole('button', { name: 'Complete delivery' }).click();
   await expect(status).toHaveText('Delivered', { timeout: 4000 });
+  await expect(rider.getByTestId('earned').first()).toContainText('1 delivery');
+  await customer.getByRole('link', { name: 'Orders' }).click();
+  await customer.getByLabel('Search your orders').fill('basmati');
+  await expect(customer.getByTestId('order')).toContainText('2 × Basmati Rice');
+  await customer.getByLabel('Search your orders').fill('milk');
+  await expect(customer.getByText('No orders match')).toBeVisible();
+  await expect(rider.getByRole('listitem').filter({ hasText: number })).toContainText('₹');
 
+  for (const page of [customer, rider]) await page.close();
+});
+
+test('a rider in Gurugram rides to a store in Patel Nagar', async ({ browser }) => {
+  const [customer, rider] = await Promise.all([openAs(browser, newNumber()), openRider(browser)]);
+  const headers = await authorization(customer);
+  const { lat, lng } = PATEL_NAGAR;
+  const near = await (await customer.request.get(`/api/commerce/stores/nearest?lat=${lat}&lng=${lng}`)).json();
+  const cart = { storeId: near.store.id, items: [{ productId: 'doodhwala-toned-milk', quantity: 1 }] };
+  const quote = await (await customer.request.post('/api/commerce/quotes', { data: cart })).json();
+  const placed = await customer.request.post('/api/commerce/orders', {
+    headers: { ...headers, 'idempotency-key': crypto.randomUUID() },
+    data: {
+      cart,
+      address: { label: 'Home', line1: '12', line2: PATEL_NAGAR.name, landmark: '', lat, lng },
+      paymentMethod: 'COD',
+      expectedTotal: quote.bill.total,
+    },
+  });
+  expect(placed.status()).toBe(201);
+  const order = await placed.json();
+  orderId = order.id;
+  const adminHeaders = await authorization(admin);
+  for (const status of ['PACKING', 'READY']) {
+    const moved = await admin.request.post(`/api/commerce/admin/orders/${orderId}/status`, { headers: adminHeaders, data: { status } });
+    expect(moved.ok()).toBe(true);
+  }
+  await customer.goto(`/orders/${orderId}`);
+
+  await answerSearches(rider);
+  await rider.getByRole('link', { name: 'Deliveries' }).click();
+  await rider.getByRole('article').filter({ hasText: order.number }).getByRole('button', { name: 'Accept' }).click();
+  await rider.getByLabel('Search for a place').fill('Sector 45 Gurgaon');
+  await rider.getByRole('button', { name: 'Search', exact: true }).click();
+  await rider.getByRole('button', { name: new RegExp(SECTOR_45.area) }).click();
+  await rider.getByRole('button', { name: 'Start trip from Sector 45' }).click();
+
+  // The customer follows the way to the store.
+  await expect(customer.getByTestId('rider-text')).toHaveText(/is on the way to the store/, { timeout: 4000 });
+  const left = customer.getByTestId('distance-left');
+  await expect(async () => expect(meters(await left.textContent())).toBeGreaterThan(22_000)).toPass({ timeout: 15_000 });
+  const total = meters(await left.textContent());
+  expect(total).toBeLessThan(60_000);
+
+  await rider.getByRole('button', { name: 'Cruise at 40' }).click();
+  await rider.getByRole('button', { name: '10 times faster' }).click();
+  await expect(async () => expect(meters(await left.textContent())).toBeLessThan(total - 1000)).toPass({ timeout: 30_000 });
+  await expect(customer.getByTestId('fast-time')).toContainText('10× faster');
+  await expect(customer.getByTestId('riding-time')).toHaveText(/^\d+ min$/);
+  await customer.screenshot({ path: 'test-results/long-trip-customer.png', fullPage: true });
+  await rider.screenshot({ path: 'test-results/long-trip-rider.png' });
+  await rider.getByRole('button', { name: 'Whole route' }).click();
+  await rider.waitForTimeout(1500);
+  await rider.screenshot({ path: 'test-results/long-trip-rider-route.png' });
+
+  // A reload carries on along the same route.
+  await rider.reload();
+  await rider.getByRole('button', { name: 'Continue trip' }).click();
+  await expect(async () =>
+    expect(meters(await rider.getByTestId('distance-covered').textContent())).toBeGreaterThan(1000),
+  ).toPass({ timeout: 3000 });
   for (const page of [customer, rider]) await page.close();
 });

@@ -26,7 +26,7 @@ class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers("/actuator/health/**", "/actuator/prometheus").permitAll()
-                        .requestMatchers(HttpMethod.GET, API + "/stores/**", API + "/categories").permitAll()
+                        .requestMatchers(HttpMethod.GET, API + "/stores/**", API + "/categories", API + "/places").permitAll()
                         .requestMatchers(HttpMethod.POST, API + "/quotes", API + "/payments/webhook").permitAll()
                         .requestMatchers(API + "/admin/**").hasRole("ADMIN")
                         .requestMatchers(API + "/rider/**").hasRole("RIDER")

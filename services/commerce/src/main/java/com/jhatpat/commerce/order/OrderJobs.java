@@ -8,6 +8,8 @@ import java.time.Instant;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -29,6 +31,17 @@ class OrderJobs {
         this.mongo = mongo;
         this.orders = orders;
         this.gateway = gateway;
+    }
+
+    /** For orders that were delivered before riders' pay was recorded. */
+    @EventListener(ApplicationReadyEvent.class)
+    void payForEarlierDeliveries() {
+        var unpaid = Query.query(Criteria.where("status").is(OrderStatus.DELIVERED).and("riderPay").is(null));
+        try (var found = mongo.stream(unpaid, Order.class)) {
+            found.forEach(order -> mongo.updateFirst(
+                    Query.query(Criteria.where("_id").is(order.id()).and("riderPay").is(null)),
+                    Update.update("riderPay", orders.payFor(order, order.history().getLast().at())), Order.class));
+        }
     }
 
     /** Gives stock back when the customer never paid. */

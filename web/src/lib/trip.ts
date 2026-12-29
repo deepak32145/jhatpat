@@ -1,3 +1,13 @@
+import type { Order } from './types.ts';
+
+/** A ride has two parts: to the store, and from there to the customer. */
+export type Leg = 'PICKUP' | 'DELIVERY';
+export const legOf = (order: Order): Leg => (order.status === 'OUT_FOR_DELIVERY' ? 'DELIVERY' : 'PICKUP');
+
+/** Stands for one route. Changes with the leg, and when the rider sets off from somewhere else. */
+export const legKey = (order: Order) =>
+  legOf(order) === 'DELIVERY' ? 'delivery' : order.tripStart ? `${order.tripStart.lat},${order.tripStart.lng}` : 'none';
+
 export interface LatLng {
   lat: number;
   lng: number;

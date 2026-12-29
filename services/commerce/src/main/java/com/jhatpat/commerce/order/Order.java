@@ -1,5 +1,6 @@
 package com.jhatpat.commerce.order;
 
+import com.jhatpat.commerce.common.AppProperties;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.data.annotation.Id;
@@ -7,7 +8,8 @@ import org.springframework.data.mongodb.core.mapping.Document;
 
 /**
  * An order keeps its own copy of names, prices and the address, so later changes elsewhere do not rewrite
- * history. {@code version} grows with every status change and orders the published events.
+ * history. {@code version} grows with every published change and puts the events in order. {@code tripStart} is where
+ * the rider set off for the store, or null if that is not known.
  */
 @Document("orders")
 public record Order(
@@ -25,6 +27,9 @@ public record Order(
         Payment payment,
         String riderId,
         Rider rider,
+        Route.Point tripStart,
+        Pickup pickup,
+        RiderPay riderPay,
         String deliveryCode,
         int deliveryAttempts,
         int etaMinutes,
@@ -38,6 +43,17 @@ public record Order(
     public record Customer(String name, String phone) {}
 
     public record Rider(String name, String phone) {}
+
+    /** The rider's way to the store, which runs alongside the packing. Later steps are null until they happen. */
+    public record Pickup(Instant acceptedAt, Instant startedAt, Instant arrivedAt) {}
+
+    /** Fixed on delivery, so that new rates do not change what was already earned. */
+    public record RiderPay(long meters, long amount, Instant at) {
+        static RiderPay of(double meters, AppProperties.Pricing rates, Instant at) {
+            double paise = rates.riderPerDelivery() + rates.riderPerKm() * meters / 1000;
+            return new RiderPay(Math.round(meters), Math.round(paise / 100) * 100, at);
+        }
+    }
 
     public record StoreRef(String id, String name, double lat, double lng) {}
 

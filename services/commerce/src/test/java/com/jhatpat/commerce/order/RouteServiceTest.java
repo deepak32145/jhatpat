@@ -3,6 +3,7 @@ package com.jhatpat.commerce.order;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jhatpat.commerce.common.AppProperties;
+import com.jhatpat.commerce.order.Route.Leg;
 import com.jhatpat.commerce.order.Route.Point;
 import com.jhatpat.commerce.order.Route.Step;
 import com.sun.net.httpserver.HttpServer;
@@ -40,8 +41,8 @@ class RouteServiceTest {
         });
         server.start();
         var payment = new AppProperties.Payment("mock", Duration.ofMinutes(10), "", "", "");
-        routes = new RouteService(null, null, new AppProperties("development", false, true,
-                "http://127.0.0.1:" + server.getAddress().getPort(), null, payment));
+        routes = new RouteService(null, null, new AppProperties("development", false, true, false,
+                "http://127.0.0.1:" + server.getAddress().getPort(), "", "", null, payment));
     }
 
     @AfterEach
@@ -51,7 +52,7 @@ class RouteServiceTest {
 
     @Test
     void followsRoadsFromDoorToDoor() {
-        Route route = routes.find("o", STORE, DOOR);
+        Route route = routes.find("o", STORE, DOOR, Leg.DELIVERY);
         assertThat(asked).startsWith("/route/v1/driving/77.0667,28.443;77.07,28.445?");
         assertThat(route.approximate()).isFalse();
         assertThat(route.points()).hasSize(5).startsWith(STORE).endsWith(DOOR);
@@ -63,8 +64,9 @@ class RouteServiceTest {
     @Test
     void stillGivesARouteWhenTheServiceFails() {
         status = 500;
-        Route route = routes.find("o", STORE, DOOR);
+        Route route = routes.find("o", DOOR, STORE, Leg.PICKUP);
         assertThat(route.approximate()).isTrue();
-        assertThat(route.points()).startsWith(STORE).endsWith(DOOR);
+        assertThat(route.steps()).extracting(Step::text).containsExactly("Head to the store", "Turn towards the store");
+        assertThat(route.points()).startsWith(DOOR).endsWith(STORE);
     }
 }

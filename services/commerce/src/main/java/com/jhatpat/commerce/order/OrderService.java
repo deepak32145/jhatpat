@@ -4,6 +4,7 @@ import com.jhatpat.commerce.catalog.CatalogService;
 import com.jhatpat.commerce.catalog.InventoryService;
 import com.jhatpat.commerce.common.ApiException;
 import com.jhatpat.commerce.common.AppProperties;
+import com.jhatpat.commerce.common.Period;
 import com.jhatpat.commerce.common.Tx;
 import com.jhatpat.commerce.order.Order.Address;
 import com.jhatpat.commerce.order.Order.Line;
@@ -14,10 +15,13 @@ import com.jhatpat.commerce.order.Order.StatusChange;
 import com.jhatpat.commerce.order.PricingService.Cart;
 import com.jhatpat.commerce.payment.PaymentGateway;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -37,6 +41,9 @@ public class OrderService {
     /** No 0/O or 1/I, so a number can be read out over the phone. */
     private static final String NUMBER_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
     private static final int MAX_DELIVERY_ATTEMPTS = 5;
+    private static final Duration CANCEL_NOTICE = Duration.ofMinutes(10);
+    /** Roads are longer than straight lines. */
+    private static final double ROAD_FACTOR = 1.3;
 
     private final MongoTemplate mongo;
     private final Tx tx;
@@ -92,7 +99,7 @@ public class OrderService {
         var cart = request.cart();
         var store = catalog.store(cart.storeId());
         var to = request.address();
-        if (!store.serves(to.lat(), to.lng())) {
+        if (!catalog.serves(store, to.lat(), to.lng())) {
             throw ApiException.conflict("NOT_SERVICEABLE", "This address is outside the store's delivery area.");
         }
 
@@ -120,7 +127,7 @@ public class OrderService {
                 quote.lines(), quote.bill(), quote.couponCode(), to,
                 status, List.of(new StatusChange(status, now)),
                 new Payment(request.method(), PaymentStatus.PENDING, null, null, null),
-                null, null, "%04d".formatted(RANDOM.nextInt(10_000)), 0,
+                null, null, null, null, null, "%04d".formatted(RANDOM.nextInt(10_000)), 0,
                 store.etaMinutes(to.lat(), to.lng()), now, online ? now.plus(app.payment().window()) : null, null,
                 key, request.fingerprint(), 1));
         mongo.insert(OutboxEvent.of(order));
@@ -204,20 +211,70 @@ public class OrderService {
         });
     }
 
+    // ---- the rider's part, which runs alongside the packing until the pickup
+
     public Order claim(String orderId, Actor rider) {
         try {
             return tx.run(() -> {
                 Order order = get(orderId);
-                if (order.status() != OrderStatus.READY) {
-                    throw ApiException.conflict("TAKEN", "Another rider has taken this order.");
+                if (OrderStatus.WITH_RIDER.contains(order.status()) && rider.id().equals(order.riderId())) return order;
+                if (!OrderStatus.IN_STORE.contains(order.status()) || order.riderId() != null) {
+                    throw ApiException.conflict("TAKEN", "This order is no longer available.");
                 }
-                return move(order, OrderStatus.OUT_FOR_DELIVERY, new Update()
+                return save(order, new Update()
                         .set("riderId", rider.id())
-                        .set("rider", new Order.Rider(rider.name(), rider.phone())));
+                        .set("rider", new Order.Rider(rider.name(), rider.phone()))
+                        .set("pickup.acceptedAt", Instant.now()));
             });
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("ALREADY_DELIVERING", "Finish your current delivery first.");
         }
+    }
+
+    /** Offers the order to all riders again. */
+    public Order release(String orderId, String riderId) {
+        return tx.run(() -> save(beforePickup(orderId, riderId),
+                new Update().unset("riderId").unset("rider").unset("tripStart").unset("pickup")));
+    }
+
+    /** The rider sets off for the store from here. {@code again} allows a new start until the arrival. */
+    public Order startFrom(String orderId, String riderId, Route.Point start, boolean again) {
+        return tx.run(() -> {
+            Order order = beforePickup(orderId, riderId);
+            if (order.tripStart() != null && !again) return order;
+            if (order.pickup().arrivedAt() != null) {
+                throw ApiException.conflict("AT_STORE", "You are already at the store.");
+            }
+            return save(order, new Update().set("tripStart", start).set("pickup.startedAt", Instant.now()));
+        });
+    }
+
+    public Order arriveAtStore(String orderId, String riderId) {
+        return tx.run(() -> {
+            Order order = beforePickup(orderId, riderId);
+            if (order.pickup().arrivedAt() != null) return order;
+            return save(order, new Update().set("pickup.arrivedAt", Instant.now()));
+        });
+    }
+
+    public Order pickUp(String orderId, String riderId) {
+        return tx.run(() -> {
+            Order order = beforePickup(orderId, riderId);
+            if (order.status() != OrderStatus.READY) {
+                throw ApiException.conflict("NOT_PACKED", "The store is still packing this order.");
+            }
+            var update = new Update();
+            if (order.pickup().arrivedAt() == null) update.set("pickup.arrivedAt", Instant.now());
+            return move(order, OrderStatus.OUT_FOR_DELIVERY, update);
+        });
+    }
+
+    private Order beforePickup(String orderId, String riderId) {
+        Order order = get(orderId);
+        if (!riderId.equals(order.riderId()) || !OrderStatus.IN_STORE.contains(order.status())) {
+            throw ApiException.notFound("Order not found.");
+        }
+        return order;
     }
 
     public Order deliver(String orderId, String riderId, String code) {
@@ -243,19 +300,45 @@ public class OrderService {
         return tx.run(() -> {
             Order order = get(orderId);
             if (order.status() != OrderStatus.OUT_FOR_DELIVERY) throw alreadyChanged();
-            var update = new Update();
+            var update = new Update().set("riderPay", payFor(order, Instant.now()));
             if (order.payment().method() == PaymentMethod.COD) update.set("payment.status", PaymentStatus.PAID);
             return move(order, OrderStatus.DELIVERED, update);
         });
     }
 
+    /** For the way to the store and on to the customer. */
+    Order.RiderPay payFor(Order order, Instant deliveredAt) {
+        double meters = Arrays.stream(Route.Leg.values()).mapToDouble(leg -> metersOf(order, leg)).sum();
+        return Order.RiderPay.of(meters, app.pricing(), deliveredAt);
+    }
+
+    /** The length of the route that was ridden, or an estimate if nobody ever opened the map. */
+    private double metersOf(Order order, Route.Leg leg) {
+        if (Route.startOf(order, leg) == null) return 0;
+        Route route = mongo.findById(Route.idFor(order, leg), Route.class);
+        return route != null ? Route.length(route.points()) : estimate(order, leg);
+    }
+
+    private static double estimate(Order order, Route.Leg leg) {
+        return Route.startOf(order, leg).metersTo(Route.endOf(order, leg)) * ROAD_FACTOR;
+    }
+
+    /** What a rider can expect before accepting. The way to the store comes on top. */
+    Order.RiderPay expectedPay(Order order) {
+        return Order.RiderPay.of(estimate(order, Route.Leg.DELIVERY), app.pricing(), null);
+    }
+
     /** Must run inside a transaction that has read {@code order}; see {@link Tx}. */
     private Order move(Order order, OrderStatus to, Update update) {
-        update.set("status", to).push("history", new StatusChange(to, Instant.now())).inc("version", 1);
-        Order moved = mongo.findAndModify(
-                byId(order.id()), update, FindAndModifyOptions.options().returnNew(true), Order.class);
-        mongo.insert(OutboxEvent.of(moved));
-        return moved;
+        return save(order, update.set("status", to).push("history", new StatusChange(to, Instant.now())));
+    }
+
+    /** Must run inside a transaction, like {@link #move}. */
+    private Order save(Order order, Update update) {
+        Order saved = mongo.findAndModify(
+                byId(order.id()), update.inc("version", 1), FindAndModifyOptions.options().returnNew(true), Order.class);
+        mongo.insert(OutboxEvent.of(saved));
+        return saved;
     }
 
     // ---- reading
@@ -273,19 +356,35 @@ public class OrderService {
         return order;
     }
 
-    public List<Order> forCustomer(String customerId, int page, int size) {
-        return mongo.find(Query.query(Criteria.where("customerId").is(customerId))
+    /** Newest first. Every word of the search must be in the name of an ordered item, or in the order number. */
+    public List<Order> forCustomer(String customerId, String search, Period period, int page, int size) {
+        var criteria = period.limit(Criteria.where("customerId").is(customerId), "createdAt");
+        if (!search.isBlank()) {
+            criteria = criteria.andOperator(Arrays.stream(search.strip().split("\\s+"))
+                    .map(word -> Pattern.compile(Pattern.quote(word), Pattern.CASE_INSENSITIVE))
+                    .map(word -> new Criteria().orOperator(
+                            Criteria.where("items.name").regex(word), Criteria.where("number").regex(word)))
+                    .toList());
+        }
+        return mongo.find(Query.query(criteria)
                 .with(Sort.by("createdAt").descending()).skip((long) page * size).limit(size), Order.class);
     }
 
-    public List<Order> ready() {
-        return mongo.find(Query.query(Criteria.where("status").is(OrderStatus.READY))
+    /** Every order that waits for a rider, from the moment it is placed. */
+    public List<Order> withoutRider() {
+        return mongo.find(Query.query(Criteria.where("status").in(OrderStatus.IN_STORE).and("riderId").is(null))
                 .with(Sort.by("createdAt")).limit(50), Order.class);
     }
 
     public Order activeFor(String riderId) {
         return mongo.findOne(Query.query(Criteria.where("riderId").is(riderId)
-                .and("status").is(OrderStatus.OUT_FOR_DELIVERY)), Order.class);
+                .and("status").in(OrderStatus.WITH_RIDER)), Order.class);
+    }
+
+    /** The order that was taken from this rider by a cancellation just now, if any. */
+    public Order justCancelledFor(String riderId) {
+        return mongo.findOne(Query.query(Criteria.where("riderId").is(riderId).and("status").is(OrderStatus.CANCELLED)
+                .and("history.at").gt(Instant.now().minus(CANCEL_NOTICE))).with(Sort.by("createdAt").descending()), Order.class);
     }
 
     private Order findByKey(String customerId, String key) {

@@ -1,168 +1,174 @@
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
 import { useEffect, useRef, useState } from 'react';
 import { pointAt, type LatLng, type Track } from '../lib/trip.ts';
+import type { Area, Engine, Marker, Provider } from '../map/engine.ts';
+import { corners, frame, isVisible } from '../map/frame.ts';
 
-export interface Marker extends LatLng {
-  id: string;
-  /** 'scooter' is drawn from above and turned to its heading. */
-  icon: string;
-  label: string;
-  heading?: number;
-}
 export interface MapProps {
   label: string;
   markers: Marker[];
   onPick?(lat: number, lng: number): void;
+  /** For markers with `selected` set. */
+  onPin?(id: string): void;
   className?: string;
   /** Circles, for example the areas that stores deliver to. */
-  areas?: (LatLng & { radiusMeters: number })[];
+  areas?: Area[];
   track?: Track;
   covered?: number;
-  /** 'follow' stays close to the scooter; 'overview' keeps the scooter and the other markers in view. */
+  /** Moves the map here each time it changes, for example to a search result. */
+  focus?: LatLng;
+  /** What to show first: 'follow' stays close to the scooter; 'overview' keeps the rest of the way in view. */
   camera?: 'follow' | 'overview';
 }
 
-/** OpenStreetMap's public tiles suit light use only. Set VITE_MAP_TILE_URL to your own provider for real traffic. */
-const TILES = import.meta.env.VITE_MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const START = { center: { lat: 28.45, lng: 77.06 }, zoom: 12 };
 
-const SCOOTER = `<svg viewBox="0 0 40 40" width="44" height="44">
-  <circle cx="20" cy="20" r="18" fill="#8f1d4f" stroke="#fff" stroke-width="3"/>
-  <rect x="18.2" y="6" width="3.6" height="7" rx="1.8" fill="#fff"/>
-  <path d="M11 14.5q9-5 18 0" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
-  <rect x="15.5" y="14" width="9" height="17" rx="4.5" fill="#fff"/>
-  <circle cx="20" cy="19.5" r="3.4" fill="#1f1a24"/>
-  <rect x="16.5" y="25" width="7" height="6" rx="1.2" fill="#f0b429"/>
-</svg>`;
-
-const iconFor = (icon: string) =>
-  icon === 'scooter'
-    ? L.divIcon({ html: SCOOTER, className: '', iconSize: [44, 44], iconAnchor: [22, 22] })
-    : L.divIcon({ html: icon, className: 'text-3xl leading-none text-center', iconSize: [36, 36], iconAnchor: [18, 32] });
-
-const at = (p: LatLng): L.LatLngTuple => [p.lat, p.lng];
-
-export default function MapView(props: MapProps) {
-  const { label, markers, onPick, areas, track, covered = 0, camera, className = 'h-64' } = props;
+export function MapView(props: MapProps & { provider: Provider }) {
+  const { provider, label, markers, onPick, onPin, areas, track, covered = 0, focus, className = 'h-64' } = props;
   const box = useRef<HTMLDivElement>(null);
-  const map = useRef<L.Map>(null);
-  const drawn = useRef<Record<string, L.Marker>>({});
-  const lines = useRef<{ behind: L.Polyline; ahead: L.Polyline } | null>(null);
+  const engine = useRef<Engine>(null);
+  const shown = useRef(new Set<string>());
   const lastFit = useRef(0);
+  /** What the camera was last set up for. */
+  const framed = useRef<{ track?: Track | undefined; camera?: string | undefined; any: boolean }>({ any: false });
+  const [camera, setCamera] = useState(props.camera);
+  // Only ride maps have it; on the others it would distract from choosing a place.
+  const hasTraffic = provider.name === 'google' && camera !== undefined;
+  const [traffic, setTraffic] = useState(true);
   const pick = useRef(onPick);
+  const pin = useRef(onPin);
+  const picking = Boolean(onPick);
   // Set once the person moves the map themselves, so that it does not fight them.
   const [released, setReleased] = useState(false);
   useEffect(() => {
     pick.current = onPick;
+    pin.current = onPin;
   });
+  const size = () => ({ width: box.current!.clientWidth, height: box.current!.clientHeight });
 
   useEffect(() => {
-    const m = L.map(box.current!, { scrollWheelZoom: false, zoomAnimation: false }).setView([28.45, 77.06], 12);
-    L.tileLayer(TILES, { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m);
-    m.on('click', (e) => pick.current?.(e.latlng.lat, e.latlng.lng));
-    m.on('dragstart', () => setReleased(true));
-    const resize = new ResizeObserver(() => m.invalidateSize());
-    resize.observe(box.current!);
-    map.current = m;
+    const map = provider.create(box.current!, START, {
+      onClick: ({ lat, lng }) => pick.current?.(lat, lng),
+      onDrag: () => setReleased(true),
+      onPin: (id) => pin.current?.(id),
+    });
+    engine.current = map;
     return () => {
-      resize.disconnect();
-      m.remove();
-      map.current = null;
-      drawn.current = {};
-      lines.current = null;
+      map.destroy();
+      engine.current = null;
+      shown.current = new Set();
+      framed.current = { any: false };
     };
-  }, []);
+  }, [provider]);
+
+  useEffect(() => engine.current!.traffic?.(hasTraffic && traffic), [hasTraffic, traffic, provider]);
 
   useEffect(() => {
     if (!areas?.length) return;
-    const circles = L.featureGroup(
-      areas.map((a) => L.circle(at(a), { radius: a.radiusMeters, color: '#1c6b3f', weight: 1.5, fillOpacity: 0.08, interactive: false })),
-    ).addTo(map.current!);
-    map.current!.fitBounds(circles.getBounds(), { animate: false });
-    return () => void circles.remove();
-  }, [areas]);
+    const map = engine.current!;
+    map.areas(areas);
+    const { center, zoom } = frame(areas.flatMap(corners), size(), 16);
+    map.view(center, zoom);
+    framed.current.any = true;
+    return () => map.areas([]);
+  }, [areas, provider]);
 
   useEffect(() => {
-    if (!track) return;
-    const points = track.points.map(at);
-    const casing = L.polyline(points, { color: '#fff', weight: 10, interactive: false }).addTo(map.current!);
-    const ahead = L.polyline(points, { color: '#8f1d4f', weight: 6, interactive: false }).addTo(map.current!);
-    const behind = L.polyline([], { color: '#9a93a3', weight: 6, interactive: false }).addTo(map.current!);
-    lines.current = { ahead, behind };
-    return () => {
-      for (const line of [casing, ahead, behind]) line.remove();
-      lines.current = null;
-    };
-  }, [track]);
-
-  useEffect(() => {
-    if (!track || !lines.current) return;
+    if (!track) return engine.current!.route([], []);
     const here = pointAt(track, covered);
-    const points = track.points.map(at);
-    lines.current.behind.setLatLngs([...points.slice(0, here.segment + 1), at(here)]);
-    lines.current.ahead.setLatLngs([at(here), ...points.slice(here.segment + 1)]);
-  }, [track, covered]);
+    engine.current!.route(
+      [...track.points.slice(0, here.segment + 1), here],
+      [here, ...track.points.slice(here.segment + 1)],
+    );
+  }, [track, covered, provider]);
 
   useEffect(() => {
-    const m = map.current!;
+    const map = engine.current!;
     let changed = false;
     for (const marker of markers) {
-      const existing = drawn.current[marker.id];
-      if (existing) existing.setLatLng(at(marker));
-      else {
-        drawn.current[marker.id] = L.marker(at(marker), {
-          icon: iconFor(marker.icon),
-          alt: marker.label,
-          title: marker.label,
-          keyboard: false,
-          interactive: false,
-          zIndexOffset: marker.icon === 'scooter' ? 1000 : 0,
-        }).addTo(m);
-        changed = true;
-      }
-      const picture = drawn.current[marker.id]!.getElement()?.querySelector('svg');
-      if (picture) picture.style.transform = `rotate(${marker.heading ?? 0}deg)`;
+      map.place(marker);
+      if (!shown.current.has(marker.id)) changed = true;
+      shown.current.add(marker.id);
     }
-    for (const id of Object.keys(drawn.current)) {
+    for (const id of shown.current) {
       if (markers.some((x) => x.id === id)) continue;
-      drawn.current[id]!.remove();
-      delete drawn.current[id];
+      map.remove(id);
+      shown.current.delete(id);
       changed = true;
     }
 
     const scooter = markers.find((x) => x.icon === 'scooter');
+    const last = framed.current;
+    const fresh = changed || last.track !== track || last.camera !== camera;
+    framed.current = { track, camera, any: last.any || markers.length > 0 };
     if (camera === 'follow' && scooter) {
-      if (!released) m.setView(at(scooter), changed ? 17 : m.getZoom(), { animate: false });
+      if (!released) map.view(scooter, fresh ? 17 : map.look().zoom);
       return;
     }
-    const bounds = L.latLngBounds(markers.map(at));
-    // With areas shown, the person is choosing a spot, and the map must stay where they put it.
-    if (changed && markers.length > 0 && !areas) {
-      m.fitBounds(bounds, { padding: [40, 40], maxZoom: 16, animate: false });
-      lastFit.current = performance.now();
-    } else if (camera === 'overview' && scooter && !released && performance.now() - lastFit.current > 4000) {
-      // Closes in as the rider comes nearer, but only now and then, to stay calm to look at.
-      lastFit.current = performance.now();
-      if (m.getBoundsZoom(bounds.pad(0.2)) > m.getZoom() || !m.getBounds().contains(at(scooter))) {
-        m.fitBounds(bounds, { padding: [40, 40], maxZoom: 17, animate: false });
-      }
+    if (markers.length === 0) return;
+    // While choosing a spot, the map must stay where the person put it.
+    if (picking ? last.any : !fresh && (!scooter || released || performance.now() - lastFit.current < 4000)) return;
+    lastFit.current = performance.now();
+    const points: LatLng[] = [...markers];
+    if (track) points.push(...track.points.slice(pointAt(track, covered).segment + 1));
+    // Closes in as the rider comes nearer, but only now and then, to stay calm to look at.
+    const look = map.look();
+    if (fresh || frame(points, size(), 17, 1.4).zoom > look.zoom || !isVisible(scooter!, look, size())) {
+      const { center, zoom } = frame(points, size(), fresh ? 16 : 17);
+      map.view(center, zoom);
     }
-  }, [markers, camera, released, areas]);
+  }, [markers, camera, released, picking, track, covered, provider]);
+
+  useEffect(() => {
+    if (focus) engine.current!.view(focus, 16);
+  }, [focus, provider]);
+
+  const show = (next: typeof camera) => {
+    lastFit.current = 0;
+    setReleased(false);
+    setCamera(next);
+  };
 
   return (
-    <div className="relative isolate">
-      <div ref={box} role="application" aria-label={label} className={`w-full rounded-xl ${className}`} />
-      {camera && released && (
-        <button
-          type="button"
-          className="btn-quiet absolute right-3 bottom-8 z-1000 shadow-md"
-          onClick={() => {
-            lastFit.current = 0;
-            setReleased(false);
-          }}
-        >
-          Follow rider
-        </button>
+    <div>
+      <div className="relative isolate">
+        <div
+          ref={box}
+          role="application"
+          aria-label={label}
+          data-provider={provider.name}
+          className={`w-full overflow-hidden rounded-xl ${className}`}
+        />
+        {camera && (
+          <div className="absolute right-3 bottom-8 z-1000 flex flex-col items-end gap-2">
+            {released && (
+              <button type="button" className="btn-quiet shadow-md" onClick={() => show(camera)}>
+                Back to the rider
+              </button>
+            )}
+            {hasTraffic && (
+              <button
+                type="button"
+                aria-pressed={traffic}
+                className="btn-quiet shadow-md aria-pressed:border-leaf aria-pressed:bg-leaf-tint aria-pressed:text-leaf"
+                onClick={() => setTraffic(!traffic)}
+              >
+                Traffic
+              </button>
+            )}
+            {track && (
+              <button
+                type="button"
+                className="btn-quiet shadow-md"
+                onClick={() => show(camera === 'follow' ? 'overview' : 'follow')}
+              >
+                {camera === 'follow' ? 'Whole route' : 'Close-up'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {provider.name === 'google' && (
+        <p className="py-1 text-right text-xs text-muted">Routes and search: © OpenStreetMap contributors</p>
       )}
     </div>
   );

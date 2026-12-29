@@ -25,7 +25,16 @@ export interface Store {
   city: string;
   lat: number;
   lng: number;
-  radiusMeters: number;
+  /** Null: delivers anywhere. */
+  radiusMeters: number | null;
+}
+export interface StoreNear {
+  store: Store;
+  meters: number;
+  etaMinutes: number;
+  serves: boolean;
+  /** Different products, not pieces. */
+  itemsInStock: number;
 }
 export interface Category {
   id: string;
@@ -105,6 +114,10 @@ export interface Order {
   store: { id: string; name: string; lat: number; lng: number };
   customer: { name: string; phone: string };
   rider: { name: string; phone: string } | null;
+  /** Where the rider set off for the store. */
+  tripStart: { lat: number; lng: number } | null;
+  /** The rider's way to the store. Null until a rider accepts. */
+  pickup: { acceptedAt: string; startedAt: string | null; arrivedAt: string | null } | null;
   paymentMethod: PaymentMethod;
   paymentStatus: 'PENDING' | 'PAID' | 'REFUND_PENDING' | 'REFUNDED';
   checkout: Checkout | null;
@@ -114,12 +127,47 @@ export interface Order {
   cancellable: boolean;
   cancelReason: string | null;
 }
+export interface EarningsTotal {
+  deliveries: number;
+  meters: number;
+  /** Paise. */
+  amount: number;
+}
+export interface RiderEarnings {
+  today: EarningsTotal;
+  ever: EarningsTotal;
+  period: EarningsTotal;
+  /** Only days with a delivery. */
+  days: (EarningsTotal & { date: string })[];
+  perDelivery: number;
+  perKm: number;
+}
+export interface RiderDelivery {
+  id: string;
+  number: string;
+  storeName: string;
+  area: string;
+  at: string;
+  meters: number;
+  amount: number;
+}
 export interface Offer {
   id: string;
   number: string;
+  status: OrderStatus;
   storeName: string;
   area: string;
   itemCount: number;
   total: number;
   paymentMethod: PaymentMethod;
+  /** From the store to the customer, roughly, and the pay for that. The way to the store comes on top. */
+  meters: number;
+  pay: number;
+}
+export interface RiderBoard {
+  active: Order | null;
+  offers: Offer[];
+  /** The number of an order that the rider had accepted and that was just cancelled. */
+  cancelled: string | null;
+  demoRide: boolean;
 }

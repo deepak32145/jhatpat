@@ -5,6 +5,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
 # Built into the page, so it must be known at build time.
 ARG VITE_MAP_TILE_URL=
+ARG VITE_GOOGLE_MAPS_KEY=
 RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:stable-alpine

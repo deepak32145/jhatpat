@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from 'react';
 import { TOP_SPEED, CRUISE_SPEED, useScooter } from '../lib/scooter.ts';
-import { distanceText, hasArrived, nextStep, pointAt, type Track } from '../lib/trip.ts';
+import { distanceText, hasArrived, legOf, nextStep, pointAt, type Track } from '../lib/trip.ts';
 import type { Order } from '../lib/types.ts';
 import { Map, type Marker } from './Map.tsx';
 import { TripProgress } from './TripProgress.tsx';
@@ -8,36 +8,46 @@ import { TripProgress } from './TripProgress.tsx';
 interface Props {
   order: Order;
   track: Track;
-  /** Where to carry on after a reload, in metres. */
-  startAt: number;
-  /** Shown once the scooter reaches the customer. */
+  /** Where to carry on after a reload. */
+  start: { covered: number; elapsed: number };
+  /** Shown once the scooter reaches the store or the customer. */
   onArrival: ReactNode;
 }
 
 /** Demo stand-in for a real ride: the rider drives this scooter along the route. */
-export function ScooterTrip({ order, track, startAt, onArrival }: Props) {
-  const { covered, speed, averageSpeed, controls, change } = useScooter(order.id, track, startAt);
+export function ScooterTrip({ order, track, start, onArrival }: Props) {
+  const { covered, speed, averageSpeed, elapsed, controls, change } = useScooter(order.id, legOf(order), track, start);
+  const toStore = legOf(order) === 'PICKUP';
   const arrived = hasArrived(track, covered);
   const step = nextStep(track, covered);
 
   const markers = useMemo<Marker[]>(
     () => [
-      { id: 'home', lat: order.address.lat, lng: order.address.lng, icon: '🏠', label: 'Customer' },
+      toStore
+        ? { id: 'store', lat: order.store.lat, lng: order.store.lng, icon: '🏪', label: order.store.name }
+        : { id: 'home', lat: order.address.lat, lng: order.address.lng, icon: '🏠', label: 'Customer' },
       { id: 'rider', icon: 'scooter', label: 'You', ...pointAt(track, covered) },
     ],
-    [order, track, covered],
+    [order, toStore, track, covered],
   );
 
   return (
     <div className="space-y-4">
       <div className="overflow-hidden rounded-xl">
         <p className="flex min-h-14 items-center justify-between gap-3 bg-ink px-4 py-2 text-lg font-bold text-white">
-          <span>{arrived ? 'You have arrived' : (step?.text ?? 'Continue to the customer')}</span>
+          <span>{arrived ? 'You have arrived' : (step?.text ?? `Continue to the ${toStore ? 'store' : 'customer'}`)}</span>
           {!arrived && step && <span className="whitespace-nowrap tabular-nums">{distanceText(step.inMeters)}</span>}
         </p>
         <Map label="Navigation map" className="h-64 rounded-none! sm:h-72" camera="follow" markers={markers} track={track} covered={covered} />
       </div>
-      <TripProgress track={track} covered={covered} averageSpeed={averageSpeed} arrivedText="At the customer's door" />
+      <TripProgress
+        track={track}
+        covered={covered}
+        averageSpeed={averageSpeed}
+        elapsed={elapsed}
+        pace={controls.pace}
+        arrivedText={toStore ? 'At the store' : "At the customer's door"}
+      />
       {arrived && speed === 0 ? (
         onArrival
       ) : (
@@ -74,7 +84,7 @@ export function ScooterTrip({ order, track, startAt, onArrival }: Props) {
           </div>
           <p className="text-sm text-muted">
             Hold the pedals, or use the ↑ and ↓ keys. Cruise keeps riding while you look at the customer's screen. 3× and
-            10× make time pass faster on long trips.
+            10× make time pass faster on long trips. Drag the map to look around.
           </p>
         </>
       )}

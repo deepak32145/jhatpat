@@ -6,11 +6,10 @@ import { Dialog } from '../components/Dialog.tsx';
 import { ErrorText, LoadFailed, Loading } from '../components/Feedback.tsx';
 import { LiveTrip } from '../components/LiveTrip.tsx';
 import { api } from '../lib/api.ts';
+import { feed } from '../lib/feed.ts';
 import { clock, dayAndTime, isLive, rupees, statusText } from '../lib/format.ts';
 import { payWithRazorpay, type Proof } from '../lib/payment.ts';
-import type { Order, OrderStatus } from '../lib/types.ts';
-
-const STEPS: OrderStatus[] = ['PLACED', 'PACKING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+import type { Order } from '../lib/types.ts';
 
 export function OrderPage() {
   const { orderId } = useParams();
@@ -39,7 +38,8 @@ export function OrderPage() {
             <div role="status">
               <h1 className="text-2xl font-bold">{statusText[order.status]}</h1>
             </div>
-            {['PLACED', 'PACKING', 'READY'].includes(order.status) && (
+            {/* Once a rider has accepted, the map gives a better answer. */}
+            {!order.rider && ['PLACED', 'PACKING', 'READY'].includes(order.status) && (
               <p className="text-muted">Expected by {clock(order.etaAt)}</p>
             )}
             {order.cancelReason && <p className="text-muted">{order.cancelReason}</p>}
@@ -47,7 +47,7 @@ export function OrderPage() {
           {order.status === 'PENDING_PAYMENT' && <Pay order={order} />}
           {order.paymentStatus === 'REFUND_PENDING' && <p>Your refund of {rupees(order.bill.total)} is on its way.</p>}
           {order.paymentStatus === 'REFUNDED' && <p>We have refunded {rupees(order.bill.total)}.</p>}
-          {order.status === 'OUT_FOR_DELIVERY' && <LiveTrip order={order} />}
+          {isLive(order.status) && order.status !== 'PENDING_PAYMENT' && <LiveTrip order={order} />}
           {order.deliveryCode && order.status !== 'PENDING_PAYMENT' && (
             <div className="flex items-center justify-between gap-4 rounded-xl bg-beet-tint p-4">
               <p className="text-sm">
@@ -61,13 +61,13 @@ export function OrderPage() {
           )}
           {order.rider && isLive(order.status) && (
             <p>
-              {order.rider.name || 'Your rider'} is bringing your order.{' '}
+              {order.rider.name || 'Your rider'} brings your order.{' '}
               <a className="font-semibold text-beet underline" href={`tel:${order.rider.phone}`}>
                 Call
               </a>
             </p>
           )}
-          {STEPS.includes(order.status) && <Timeline order={order} />}
+          {order.status !== 'PENDING_PAYMENT' && <Feed order={order} />}
           <ErrorText error={cancel.error} />
           {order.cancellable && (
             <button
@@ -104,26 +104,23 @@ export function OrderPage() {
   );
 }
 
-function Timeline({ order }: { order: Order }) {
-  const reached = STEPS.indexOf(order.status);
+function Feed({ order }: { order: Order }) {
+  const steps = feed(order);
+  const latest = steps.findLastIndex((s) => s.at);
   return (
-    <ol className="space-y-3">
-      {STEPS.map((step, i) => {
-        const at = order.history.find((h) => h.status === step)?.at;
-        const done = i <= reached;
-        return (
-          <li key={step} aria-current={i === reached ? 'step' : undefined} className="flex items-center gap-3">
-            <span
-              aria-hidden
-              className={`grid size-6 place-items-center rounded-full text-xs font-bold ${done ? 'bg-leaf text-white' : 'border border-line'}`}
-            >
-              {done && '✓'}
-            </span>
-            <span className={done ? 'font-medium' : 'text-muted'}>{statusText[step]}</span>
-            {at && <span className="ml-auto text-sm text-muted tabular-nums">{clock(at)}</span>}
-          </li>
-        );
-      })}
+    <ol aria-label="Progress" className="space-y-3">
+      {steps.map(({ text, at }, i) => (
+        <li key={text} aria-current={i === latest ? 'step' : undefined} className="flex items-center gap-3">
+          <span
+            aria-hidden
+            className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold ${at ? 'bg-leaf text-white' : 'border border-line'}`}
+          >
+            {at && '✓'}
+          </span>
+          <span className={at ? 'font-medium' : 'text-muted'}>{text}</span>
+          {at && <span className="ml-auto text-sm whitespace-nowrap text-muted tabular-nums">{clock(at)}</span>}
+        </li>
+      ))}
     </ol>
   );
 }

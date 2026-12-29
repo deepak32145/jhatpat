@@ -6,9 +6,18 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** All money is in paise. */
 @ConfigurationProperties("app")
-public record AppProperties(String env, boolean seedDemoData, boolean demoRide, String routingUrl, Pricing pricing, Payment payment) {
+public record AppProperties(
+        String env,
+        boolean seedDemoData,
+        boolean demoRide,
+        boolean deliverAnywhere,
+        String routingUrl,
+        String placesUrl,
+        String placesBackupUrl,
+        Pricing pricing,
+        Payment payment) {
 
-    public record Pricing(long deliveryFee, long freeDeliveryFrom, long handlingFee) {}
+    public record Pricing(long deliveryFee, long freeDeliveryFrom, long handlingFee, long riderPerDelivery, long riderPerKm) {}
 
     public record Payment(
             String provider,
@@ -29,6 +38,9 @@ public record AppProperties(String env, boolean seedDemoData, boolean demoRide, 
         }
         if ("production".equals(env) && demoRide) {
             throw new IllegalArgumentException("DEMO_RIDE must not be true in production");
+        }
+        if ("production".equals(env) && deliverAnywhere) {
+            throw new IllegalArgumentException("DELIVER_ANYWHERE must not be true in production");
         }
         if ("razorpay".equals(payment.provider())
                 && Stream.of(payment.razorpayKeyId(), payment.razorpayKeySecret(), payment.razorpayWebhookSecret())

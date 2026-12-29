@@ -30,7 +30,9 @@ function keyFor(body: unknown): string {
 
 export function CheckoutPage() {
   const user = useAuth((s) => s.user)!;
-  const choose = useLocation((s) => s.choose);
+  const { choose, store } = useLocation();
+  // The store that was replaced, because it does not deliver to the chosen address.
+  const [replaced, setReplaced] = useState<string | null>(null);
   const clearCart = useCart((s) => s.clear);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -39,10 +41,14 @@ export function CheckoutPage() {
   const [method, setMethod] = useState<PaymentMethod>('ONLINE');
   const quote = useQuote();
 
-  // The address decides the store, and with it the prices and stock.
   const deliverTo = useMutation({
-    mutationFn: (a: Address) => choose({ label: a.label, lat: a.lat, lng: a.lng }),
-    onSuccess: (_r, a) => {
+    mutationFn: async (a: Address) => {
+      const before = useLocation.getState().store;
+      await choose({ label: a.label, lat: a.lat, lng: a.lng });
+      return before && before.id !== useLocation.getState().store?.id ? before.name : null;
+    },
+    onSuccess: (before, a) => {
+      setReplaced(before);
       setAddress(a);
       setAdding(false);
     },
@@ -122,6 +128,20 @@ export function CheckoutPage() {
             </>
           )}
           <ErrorText error={deliverTo.error} />
+        </section>
+
+        <section className="panel flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold">From {store?.name} store</h2>
+            {replaced && (
+              <p role="status" className="text-sm text-muted">
+                {replaced} does not deliver to this address, so we chose the nearest store that does.
+              </p>
+            )}
+          </div>
+          <Link to="/stores" state={{ back: '/checkout' }} className="btn-quiet">
+            Change store
+          </Link>
         </section>
 
         <fieldset className="panel space-y-3">

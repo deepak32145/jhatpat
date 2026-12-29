@@ -7,6 +7,9 @@ app:
   env: development
   seed-demo-data: true
   demo-ride: true
+  deliver-anywhere: false
   routing-url: ""
+  places-url: ""
+  places-backup-url: ""
   jobs-interval: 1h
   outbox-interval: 100ms

@@ -2,9 +2,10 @@ package com.jhatpat.commerce.order;
 
 import com.jhatpat.commerce.common.ApiException;
 import com.jhatpat.commerce.common.AppProperties;
+import com.jhatpat.commerce.common.OutsideHttp;
+import com.jhatpat.commerce.order.Route.Leg;
 import com.jhatpat.commerce.order.Route.Point;
 import com.jhatpat.commerce.order.Route.Step;
-import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,7 +15,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
@@ -33,51 +33,51 @@ public class RouteService {
         this.mongo = mongo;
         this.orders = orders;
         this.url = app.routingUrl();
-        var factory = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
-        factory.setReadTimeout(Duration.ofSeconds(5));
-        // The public OSRM server answers Java's offer of compression with data that Java cannot unpack.
-        factory.enableCompression(false);
-        this.http = RestClient.builder().requestFactory(factory).build();
+        this.http = OutsideHttp.client(Duration.ofSeconds(3), Duration.ofSeconds(8)).build();
     }
 
     /** For the customer of the order and its rider. */
-    public Route forOrder(String orderId, String userId) {
+    public Route forOrder(String orderId, String userId, Leg leg) {
         Order order = orders.get(orderId);
         if (!userId.equals(order.customerId()) && !userId.equals(order.riderId())) {
             throw ApiException.notFound("Order not found.");
         }
-        Route saved = mongo.findById(orderId, Route.class);
+        if (Route.startOf(order, leg) == null) {
+            throw ApiException.conflict("NOT_STARTED", "The rider has not set off yet.");
+        }
+        String id = Route.idFor(order, leg);
+        Route saved = mongo.findById(id, Route.class);
         if (saved != null) return saved;
-        var from = new Point(order.store().lat(), order.store().lng());
-        var to = new Point(order.address().lat(), order.address().lng());
         try {
-            return mongo.insert(find(orderId, from, to));
+            return mongo.insert(find(id, Route.startOf(order, leg), Route.endOf(order, leg), leg));
         } catch (DuplicateKeyException e) {
             // The other party asked at the same moment. Both must use the same route.
-            return mongo.findById(orderId, Route.class);
+            return mongo.findById(id, Route.class);
         }
     }
 
-    Route find(String orderId, Point from, Point to) {
+    Route find(String id, Point from, Point to, Leg leg) {
         if (!url.isBlank()) {
             try {
-                return byRoad(orderId, from, to);
+                return byRoad(id, from, to, leg);
             } catch (RuntimeException e) {
-                log.warn("No road route for order {}, using an approximate one: {}", orderId, NestedExceptionUtils.getMostSpecificCause(e).toString());
+                log.warn("No road route for {}, using an approximate one: {}", id, NestedExceptionUtils.getMostSpecificCause(e).toString());
             }
         }
         // Along one axis and then the other, as on a street grid.
         var corner = new Point(from.lat(), to.lng());
-        return new Route(orderId, List.of(from, corner, to),
-                List.of(new Step(0, "Head to the customer"), new Step(from.metersTo(corner), "Turn towards the customer")),
+        return new Route(id, List.of(from, corner, to),
+                List.of(new Step(0, "Head to " + leg.destination),
+                        new Step(from.metersTo(corner), "Turn towards " + leg.destination)),
                 true, Instant.now());
     }
 
-    private Route byRoad(String orderId, Point from, Point to) {
+    private Route byRoad(String id, Point from, Point to, Leg leg) {
+        // Between cities the full shape has more points than a browser can redraw smoothly.
+        String detail = from.metersTo(to) > 150_000 ? "simplified" : "full";
         JsonNode route = http.get()
-                .uri(url + "/route/v1/driving/{a},{b};{c},{d}?overview=full&geometries=geojson&steps=true",
-                        from.lng(), from.lat(), to.lng(), to.lat())
+                .uri(url + "/route/v1/driving/{a},{b};{c},{d}?overview={detail}&geometries=geojson&steps=true",
+                        from.lng(), from.lat(), to.lng(), to.lat(), detail)
                 .retrieve().body(JsonNode.class).path("routes").path(0);
         var points = new ArrayList<Point>();
         points.add(from);
@@ -94,19 +94,19 @@ public class RouteService {
         var steps = new ArrayList<Step>();
         double at = toRoad;
         for (JsonNode s : route.path("legs").path(0).path("steps")) {
-            steps.add(new Step(at, describe(s)));
+            steps.add(new Step(at, describe(s, leg)));
             at += s.path("distance").asDouble(0) * scale;
         }
-        return new Route(orderId, points, steps, false, Instant.now());
+        return new Route(id, points, steps, false, Instant.now());
     }
 
-    private static String describe(JsonNode step) {
+    private static String describe(JsonNode step, Leg leg) {
         JsonNode m = step.path("maneuver");
         String name = step.path("name").asString("");
         String onto = name.isBlank() ? "" : " onto " + name;
         return switch (m.path("type").asString("")) {
             case "depart" -> "Head out" + (name.isBlank() ? "" : " on " + name);
-            case "arrive" -> "Arrive at the customer";
+            case "arrive" -> "Arrive at " + leg.destination;
             case "roundabout", "rotary", "roundabout turn" ->
                     "At the roundabout, take exit " + m.path("exit").asInt(1) + onto;
             default -> switch (m.path("modifier").asString("straight")) {

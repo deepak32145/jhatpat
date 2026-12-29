@@ -135,13 +135,44 @@ describe('realtime', () => {
     const first = next(customer, 'rider:location');
     impostor.emit('rider:location', { orderId: 'o3', lat: 1, lng: 1 });
     await new Promise((r) => setTimeout(r, 200));
-    rider.emit('rider:location', { orderId: 'o3', lat: 28.45, lng: 77.05, heading: 90, speed: 32, covered: 410 });
+    rider.emit('rider:location', { orderId: 'o3', lat: 28.45, lng: 77.05, heading: 90, speed: 32, covered: 410, elapsed: 95.5, pace: 10 });
     await first;
     expect(seen.map((e) => e.location.lat)).toEqual([28.45]);
 
-    expect(await customer.emitWithAck('order:last-location', 'o3')).toMatchObject({ lat: 28.45, heading: 90, speed: 32, covered: 410 });
+    expect(await customer.emitWithAck('order:last-location', 'o3')).toMatchObject({ lat: 28.45, heading: 90, speed: 32, covered: 410, elapsed: 95.5, pace: 10 });
     const stranger = await connect('stranger', 'CUSTOMER');
     expect(await stranger.emitWithAck('order:last-location', 'o3')).toBeNull();
+  });
+
+  it('announces a new order to every rider, but not to other customers', async () => {
+    const [a, b, other] = await Promise.all([
+      connect('rider-a', 'RIDER', 0),
+      connect('rider-b', 'RIDER', 1),
+      connect('someone-else', 'CUSTOMER', 1),
+    ]);
+    let leaked = false;
+    other.on('order:updated', () => (leaked = true));
+    const both = Promise.all([next(a, 'order:updated'), next(b, 'order:updated')]);
+    await publish(order('o6', { status: 'PLACED', riderId: null, version: 1 }));
+    expect(await both).toEqual(Array(2).fill({ orderId: 'o6', status: 'PLACED' }));
+    expect(leaked).toBe(false);
+  });
+
+  it('follows the rider to the store, and forgets the position when the rider changes', async () => {
+    const [customer, rider] = await Promise.all([connect('cust', 'CUSTOMER'), connect('rider', 'RIDER')]);
+    const publishAndWait = async (over: object) => {
+      const heard = next(customer, 'order:updated');
+      await publish(order('o7', over));
+      await heard;
+    };
+    await publishAndWait({ status: 'PACKING', version: 3 });
+    const position = { orderId: 'o7', leg: 'PICKUP', lat: 28.45, lng: 77.05, covered: 120 };
+    expect(await rider.emitWithAck('rider:location', position)).toBe(true);
+    expect(await customer.emitWithAck('order:last-location', 'o7')).toMatchObject({ leg: 'PICKUP', covered: 120 });
+    await publishAndWait({ status: 'READY', version: 4 });
+    expect(await customer.emitWithAck('order:last-location', 'o7')).toMatchObject({ covered: 120 });
+    await publishAndWait({ status: 'READY', version: 5, riderId: null });
+    expect(await customer.emitWithAck('order:last-location', 'o7')).toBeNull();
   });
 
   it('tells a rider who is ahead of the claim event to try again', async () => {

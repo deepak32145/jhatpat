@@ -9,7 +9,7 @@ import { Server, type DefaultEventsMap } from 'socket.io';
 import { z } from 'zod';
 import type { Config } from './config.js';
 import { startConsumer } from './consumer.js';
-import { createOrderStore, type Location } from './orders.js';
+import { createOrderStore, isWithRider, type Location } from './orders.js';
 
 interface ServerEvents {
   'order:updated': (e: { orderId: string; status: string }) => void;
@@ -29,14 +29,18 @@ interface SocketData {
 const MIN_LOCATION_INTERVAL_MS = 400;
 const locationInput = z.object({
   orderId: z.string().max(64),
+  leg: z.enum(['PICKUP', 'DELIVERY']).optional(),
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
   /** Degrees clockwise from north. */
   heading: z.number().min(0).max(360).optional(),
   /** Kilometres per hour. */
   speed: z.number().min(0).max(200).optional(),
-  /** Metres along the order's route. */
+  /** Metres along the route of this leg. */
   covered: z.number().min(0).optional(),
+  /** Demo rides: seconds on the way in the scooter's own time, and how much faster than real time that runs. */
+  elapsed: z.number().min(0).optional(),
+  pace: z.number().min(1).max(100).optional(),
 });
 
 export async function createRealtime({ config, redis, log }: { config: Config; redis: Redis; log: Logger }) {
@@ -112,7 +116,7 @@ export async function createRealtime({ config, redis, log }: { config: Config; r
 
         const { orderId, ...position } = input.data;
         const order = await orders.find(orderId);
-        if (order?.riderId !== userId || order.status !== 'OUT_FOR_DELIVERY') return void answer(false);
+        if (order?.riderId !== userId || !isWithRider(order.status)) return void answer(false);
         const location = { ...position, at: now };
         await orders.saveLocation(orderId, location);
         io.to(`user:${order.customerId}`).emit('rider:location', { orderId, location });
@@ -127,7 +131,7 @@ export async function createRealtime({ config, redis, log }: { config: Config; r
       try {
         const order = await orders.find(orderId);
         const allowed = order && (order.customerId === userId || order.riderId === userId || role === 'ADMIN');
-        reply(allowed && order.status === 'OUT_FOR_DELIVERY' ? await orders.lastLocation(orderId) : null);
+        reply(allowed && isWithRider(order.status) ? await orders.lastLocation(orderId) : null);
       } catch (err) {
         log.error({ err }, 'order:last-location failed');
         reply(null);
@@ -142,8 +146,8 @@ export async function createRealtime({ config, redis, log }: { config: Config; r
       await orders.apply(event);
       const rooms = [`user:${event.customerId}`, 'admins'];
       if (event.riderId) rooms.push(`user:${event.riderId}`);
-      // Riders see the pool of waiting orders, which changes when one becomes ready or is claimed.
-      if (event.status === 'READY' || event.status === 'OUT_FOR_DELIVERY') rooms.push('riders');
+      // Every rider hears of a new order at once, and of each change that adds it to or takes it off their list.
+      if (isWithRider(event.status) || event.status === 'CANCELLED') rooms.push('riders');
       io.to(rooms).emit('order:updated', { orderId: event.orderId, status: event.status });
       events.inc({ status: event.status });
     },

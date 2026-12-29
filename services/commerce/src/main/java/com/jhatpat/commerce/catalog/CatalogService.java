@@ -1,9 +1,13 @@
 package com.jhatpat.commerce.catalog;
 
 import com.jhatpat.commerce.common.ApiException;
+import com.jhatpat.commerce.common.AppProperties;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.bson.Document;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -22,9 +26,11 @@ public class CatalogService {
     private static final int PER_HOME_SECTION = 10;
 
     private final MongoTemplate mongo;
+    private final boolean anywhere;
 
-    CatalogService(MongoTemplate mongo) {
+    CatalogService(MongoTemplate mongo, AppProperties app) {
         this.mongo = mongo;
+        this.anywhere = app.deliverAnywhere();
     }
 
     /** {@code price} and {@code mrp} are null when the store does not stock the product (admin listing only). */
@@ -54,16 +60,47 @@ public class CatalogService {
         return store;
     }
 
+    public boolean deliversAnywhere() {
+        return anywhere;
+    }
+
+    public boolean serves(Store store, double lat, double lng) {
+        return store.active() && (anywhere || store.serves(lat, lng));
+    }
+
     public Serviceable nearest(double lat, double lng) {
         // The closest store may have a small radius, so a few candidates are considered.
         var query = Query.query(Criteria.where("location").nearSphere(new GeoJsonPoint(lng, lat))
                 .and("active").is(true)).limit(5);
         return mongo.find(query, Store.class).stream()
-                .filter(s -> s.serves(lat, lng))
+                .filter(s -> serves(s, lat, lng))
                 .findFirst()
                 .map(s -> new Serviceable(s, s.etaMinutes(lat, lng)))
                 .orElseThrow(() -> new ApiException(
                         HttpStatus.NOT_FOUND, "NOT_SERVICEABLE", "We do not deliver to this location yet."));
+    }
+
+    /** {@code itemsInStock} counts products, not pieces. */
+    public record StoreNear(Store store, double meters, int etaMinutes, boolean serves, long itemsInStock) {}
+
+    /** Every open store, closest first, for the customer to choose from. */
+    public List<StoreNear> storesNear(double lat, double lng) {
+        var inStock = itemsInStock();
+        return stores().stream()
+                .map(s -> new StoreNear(s, s.metersTo(lat, lng), s.etaMinutes(lat, lng), serves(s, lat, lng),
+                        inStock.getOrDefault(s.id(), 0L)))
+                .sorted(Comparator.comparingDouble(StoreNear::meters))
+                .toList();
+    }
+
+    private Map<String, Long> itemsInStock() {
+        record Row(String id, long count) {}
+        var hidden = mongo.findDistinct(Query.query(Criteria.where("active").is(false)), "_id", Product.class, String.class);
+        return mongo.aggregate(Aggregation.newAggregation(
+                        Aggregation.match(Criteria.where("available").gt(0).and("productId").nin(hidden)),
+                        Aggregation.group("storeId").count().as("count")),
+                Inventory.class, Row.class).getMappedResults().stream()
+                .collect(Collectors.toMap(Row::id, Row::count));
     }
 
     public List<Category> categories() {

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { api } from './api.ts';
-import type { Store } from './types.ts';
+import { ApiError, api } from './api.ts';
+import type { Store, StoreNear } from './types.ts';
 
 interface Place {
   label: string;
@@ -14,24 +14,42 @@ interface LocationState {
   etaMinutes: number;
   dialogOpen: boolean;
   setDialogOpen(open: boolean): void;
-  /** Finds the store for a place. Rejects, and changes nothing, when nobody delivers there. */
+  /**
+   * Keeps the chosen store if it delivers to the place, and otherwise takes the nearest one that does. Rejects, and
+   * changes nothing, when nobody delivers there.
+   */
   choose(place: Place): Promise<void>;
+  shopFrom(near: StoreNear): void;
 }
+
+export const currentPosition = () =>
+  new Promise<GeolocationPosition>((resolve, reject) =>
+    navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10_000, enableHighAccuracy: true }),
+  ).then(
+    ({ coords }) => ({ lat: coords.latitude, lng: coords.longitude }),
+    () => {
+      throw new ApiError(0, 'NO_LOCATION', 'We could not read your location. Search for it or tap the map instead.');
+    },
+  );
+
+export const storesNear = ({ lat, lng }: { lat: number; lng: number }) =>
+  api<StoreNear[]>(`/commerce/stores/near?lat=${lat}&lng=${lng}`);
 
 export const useLocation = create<LocationState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       place: null,
       store: null,
       etaMinutes: 0,
       dialogOpen: false,
       setDialogOpen: (dialogOpen) => set({ dialogOpen }),
       async choose(place) {
-        const found = await api<{ store: Store; etaMinutes: number }>(
-          `/commerce/stores/nearest?lat=${place.lat}&lng=${place.lng}`,
-        );
+        const serving = (await storesNear(place)).filter((s) => s.serves);
+        const found = serving.find((s) => s.store.id === get().store?.id) ?? serving[0];
+        if (!found) throw new ApiError(404, 'NOT_SERVICEABLE', 'We do not deliver to this location yet.');
         set({ place, store: found.store, etaMinutes: found.etaMinutes, dialogOpen: false });
       },
+      shopFrom: ({ store, etaMinutes }) => set({ store, etaMinutes }),
     }),
     { name: 'jp_location', partialize: ({ place, store, etaMinutes }) => ({ place, store, etaMinutes }) },
   ),

@@ -3,14 +3,14 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { ErrorText, LoadFailed, Loading } from '../components/Feedback.tsx';
 import { api } from '../lib/api.ts';
-import { clock, dayAndTime, rupees, statusText } from '../lib/format.ts';
+import { clock, dayAndTime, riderText, rupees, statusText } from '../lib/format.ts';
 import type { Order, OrderStatus, Store } from '../lib/types.ts';
 import { Inventory } from './Inventory.tsx';
 
 const LANES: { status: OrderStatus; title: string; next?: { to: OrderStatus; label: string; confirm?: string } }[] = [
   { status: 'PLACED', title: 'New', next: { to: 'PACKING', label: 'Start packing' } },
   { status: 'PACKING', title: 'Packing', next: { to: 'READY', label: 'Mark packed' } },
-  { status: 'READY', title: 'Waiting for a rider' },
+  { status: 'READY', title: 'Packed' },
   {
     status: 'OUT_FOR_DELIVERY',
     title: 'On the way',
@@ -128,7 +128,9 @@ function Board({ storeId }: { storeId: string | undefined }) {
                   </ul>
                   <p className="text-sm text-muted">
                     {rupees(o.bill.total)} · {o.paymentMethod === 'COD' ? 'cash' : 'paid online'}
-                    {o.rider && ` · ${o.rider.name || o.rider.phone}`}
+                  </p>
+                  <p className="text-sm">
+                    {o.status === 'OUT_FOR_DELIVERY' ? `With ${o.rider?.name || o.rider?.phone}` : riderText(o)}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {lane.next && (

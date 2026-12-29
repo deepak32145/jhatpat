@@ -12,10 +12,10 @@ const idle: Controls = { accelerate: false, brake: false, cruise: false, pace: 1
 
 function drive(from: Ride, controls: Partial<Controls>, seconds: number): Ride {
   let now = from;
-  for (let t = 0; t < seconds; t += 0.04) now = ride(now, { ...idle, ...controls }, 0.04, track.total);
+  for (let t = 0; t < seconds; t += 0.04) now = ride(now, { ...idle, ...controls }, 0.04, track);
   return now;
 }
-const parked: Ride = { covered: 0, speed: 0, averageSpeed: 25 };
+const parked: Ride = { covered: 0, speed: 0, averageSpeed: 25, elapsed: 0 };
 
 it('finds positions along a route', () => {
   expect(track.total).toBeGreaterThan(2080);
@@ -50,6 +50,21 @@ it('accelerates, coasts and brakes like a scooter', () => {
   expect(drive(fast, { brake: true }, 3).speed).toBe(0);
   // The brake wins when both are held.
   expect(drive(fast, { brake: true, accelerate: true }, 3).speed).toBe(0);
+});
+
+it('keeps distance, speed and riding time in step when time runs faster', () => {
+  const long = measure({ ...track, points: [{ lat: 28, lng: 77 }, { lat: 29, lng: 77 }] });
+  let now = parked;
+  // Six real minutes at ten times the pace: an hour at 40 km/h.
+  for (let t = 0; t < 9000; t++) now = ride(now, { ...idle, cruise: true, pace: 10 }, 0.04, long);
+  expect(now.elapsed).toBeCloseTo(3600, 0);
+  expect(now.covered / 1000).toBeGreaterThan(39);
+  expect(now.covered / 1000).toBeLessThan(40.5);
+});
+
+it('stops the clock at the door', () => {
+  const there = drive(parked, { cruise: true, pace: 10 }, 60);
+  expect(drive(there, { cruise: true, pace: 10 }, 5).elapsed).toBe(there.elapsed);
 });
 
 it('cruises, fast-forwards, and stops at the door', () => {

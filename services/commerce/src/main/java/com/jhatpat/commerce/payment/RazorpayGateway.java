@@ -2,7 +2,7 @@ package com.jhatpat.commerce.payment;
 
 import com.jhatpat.commerce.common.ApiException;
 import com.jhatpat.commerce.common.AppProperties;
-import java.net.http.HttpClient;
+import com.jhatpat.commerce.common.OutsideHttp;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -15,7 +15,6 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -38,13 +37,8 @@ class RazorpayGateway implements PaymentGateway {
     RazorpayGateway(AppProperties.Payment config, JsonMapper json, String baseUrl) {
         this.config = config;
         this.json = json;
-        var factory = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
-        factory.setReadTimeout(Duration.ofSeconds(15));
-        factory.enableCompression(false);
-        this.http = RestClient.builder()
+        this.http = OutsideHttp.client(Duration.ofSeconds(5), Duration.ofSeconds(15))
                 .baseUrl(baseUrl)
-                .requestFactory(factory)
                 .defaultHeaders(h -> h.setBasicAuth(config.razorpayKeyId(), config.razorpayKeySecret()))
                 .build();
     }

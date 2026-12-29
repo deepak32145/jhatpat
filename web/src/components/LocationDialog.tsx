@@ -1,35 +1,39 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { ApiError, api } from '../lib/api.ts';
+import { useLocation as useRoute, useNavigate } from 'react-router';
+import { api } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.ts';
-import { useLocation } from '../lib/location.ts';
-import type { LatLng } from '../lib/trip.ts';
+import { currentPosition, useLocation } from '../lib/location.ts';
 import type { Store } from '../lib/types.ts';
 import { Dialog } from './Dialog.tsx';
 import { ErrorText } from './Feedback.tsx';
-import { Map } from './Map.tsx';
-
-const position = () =>
-  new Promise<GeolocationPosition>((resolve, reject) =>
-    navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10_000, enableHighAccuracy: true }),
-  ).catch(() => {
-    throw new ApiError(0, 'NO_LOCATION', 'We could not read your location. Choose an area below instead.');
-  });
+import { PlacePicker, type Picked } from './PlacePicker.tsx';
 
 export function LocationDialog() {
-  const { choose, setDialogOpen } = useLocation.getState();
+  const { choose: setPlace, setDialogOpen } = useLocation.getState();
+  const navigate = useNavigate();
+  const { pathname } = useRoute();
+  const choose = async (place: Parameters<typeof setPlace>[0]) => {
+    await setPlace(place);
+    // The next step is the store, unless the shopping is already done.
+    if (pathname !== '/checkout') await navigate('/stores');
+  };
   const addresses = useAuth((s) => s.user?.addresses ?? null);
   const stores = useQuery({ queryKey: ['stores'], queryFn: () => api<Store[]>('/commerce/stores') });
   const pick = useMutation({ mutationFn: choose });
   const detect = useMutation({
-    mutationFn: async () => {
-      const { coords } = await position();
-      await choose({ label: 'Current location', lat: coords.latitude, lng: coords.longitude });
-    },
+    mutationFn: async () => choose({ label: 'Current location', ...(await currentPosition()) }),
   });
   // Undefined: map closed. Null: map open, nothing chosen yet.
-  const [pin, setPin] = useState<LatLng | null | undefined>(undefined);
-  const markers = useMemo(() => (pin ? [{ id: 'pin', ...pin, icon: '📍', label: 'Delivery point' }] : []), [pin]);
+  const [pin, setPin] = useState<Picked | null | undefined>(undefined);
+  const shops = useMemo(
+    () => (stores.data ?? []).map(({ id, name, lat, lng }) => ({ id, lat, lng, icon: '🏪', label: name })),
+    [stores.data],
+  );
+  const areas = useMemo(
+    () => (stores.data ?? []).flatMap(({ lat, lng, radiusMeters }) => (radiusMeters ? [{ lat, lng, radiusMeters }] : [])),
+    [stores.data],
+  );
   const busy = pick.isPending || detect.isPending;
 
   return (
@@ -40,23 +44,28 @@ export function LocationDialog() {
         </button>
         {pin === undefined ? (
           <button type="button" className="btn-quiet w-full" disabled={busy} onClick={() => setPin(null)}>
-            Choose on the map
+            Search or choose on the map
           </button>
         ) : (
           <div className="space-y-2">
-            <p className="text-sm text-muted">Tap your building. We deliver inside the green circles.</p>
-            <Map
-              label="Map for choosing your location"
+            <p className="text-sm text-muted">
+              Search for your area or tap your building.
+              {areas.length > 0 && ' We deliver inside the green circles.'}
+            </p>
+            <PlacePicker
+              mapLabel="Map for choosing your location"
               className="h-72"
-              areas={stores.data}
-              markers={markers}
-              onPick={(lat, lng) => setPin({ lat, lng })}
+              value={pin}
+              onChange={setPin}
+              pin={{ icon: '📍', label: 'Delivery point' }}
+              others={shops}
+              areas={areas}
             />
             <button
               type="button"
               className="btn w-full"
               disabled={busy || !pin}
-              onClick={() => pin && pick.mutate({ label: 'Pinned location', ...pin })}
+              onClick={() => pin && pick.mutate({ label: pin.name ?? 'Pinned location', lat: pin.lat, lng: pin.lng })}
             >
               Deliver here
             </button>
@@ -72,7 +81,7 @@ export function LocationDialog() {
           />
         )}
         <Choices
-          title="Areas we serve"
+          title={areas.length > 0 ? 'Areas we serve' : 'Near our stores'}
           busy={busy}
           options={(stores.data ?? []).map((s) => ({ key: s.id, title: s.area, detail: s.city, lat: s.lat, lng: s.lng }))}
           onPick={(o) => pick.mutate({ label: o.title, lat: o.lat, lng: o.lng })}

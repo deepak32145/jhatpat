@@ -4,17 +4,23 @@ import { io, type Socket } from 'socket.io-client';
 import { create } from 'zustand';
 import { refresh } from './api.ts';
 import { useAuth } from './auth.ts';
-import { coveredAt, type Track } from './trip.ts';
+import { coveredAt, legOf, type Leg, type Track } from './trip.ts';
+import type { Order } from './types.ts';
 
 export interface RiderLocation {
+  /** Distances start again at zero with each leg. */
+  leg: Leg;
   lat: number;
   lng: number;
   at: number;
   heading?: number;
   /** Kilometres per hour. */
   speed?: number;
-  /** Metres along the route. */
+  /** Metres along the route of this leg. */
   covered?: number;
+  /** Demo rides: seconds on the way in the scooter's own time, and how much faster than real time that runs. */
+  elapsed?: number;
+  pace?: number;
 }
 
 /** In a store rather than a variable, because pages can mount before the connection is created. */
@@ -75,11 +81,14 @@ export function useRealtime() {
   }, [userId, queryClient]);
 }
 
-export function useRiderLocation(orderId: string, enabled: boolean): RiderLocation | null {
+/** The rider's latest position on the current leg. */
+export function useRiderLocation(order: Order): RiderLocation | null {
+  const orderId = order.id;
+  const leg = legOf(order);
   const s = useSocket((state) => state.socket);
   const [location, setLocation] = useState<RiderLocation | null>(null);
   useEffect(() => {
-    if (!enabled || !s) return;
+    if (!s) return;
     const onMove = (e: { orderId: string; location: RiderLocation }) => {
       if (e.orderId === orderId) setLocation(e.location);
     };
@@ -94,8 +103,8 @@ export function useRiderLocation(orderId: string, enabled: boolean): RiderLocati
       s.off('rider:location', onMove);
       s.off('connect', askLast);
     };
-  }, [s, orderId, enabled]);
-  return enabled ? location : null;
+  }, [s, orderId]);
+  return location?.leg === leg ? location : null;
 }
 
 export type Position = Omit<RiderLocation, 'at'>;
@@ -113,8 +122,9 @@ export function useSendPosition(orderId: string) {
 }
 
 /** Shares the phone's real position. Returns it, or a message if that is not possible. */
-export function useShareGps(orderId: string, track: Track | undefined) {
-  const send = useSendPosition(orderId);
+export function useShareGps(order: Order, track: Track | undefined) {
+  const leg = legOf(order);
+  const send = useSendPosition(order.id);
   const [position, setPosition] = useState<Position | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -131,6 +141,7 @@ export function useShareGps(orderId: string, track: Track | undefined) {
       ({ coords }) => {
         const here = { lat: coords.latitude, lng: coords.longitude };
         last = {
+          leg,
           ...here,
           ...(track ? { covered: coveredAt(track, here, last?.covered ?? 0) } : {}),
           ...(coords.speed === null ? {} : { speed: coords.speed * 3.6 }),
@@ -150,6 +161,6 @@ export function useShareGps(orderId: string, track: Track | undefined) {
       clearInterval(timer);
       clearTimeout(retry);
     };
-  }, [send, track]);
-  return { position, problem };
+  }, [send, track, leg]);
+  return { position: position?.leg === leg ? position : null, problem };
 }

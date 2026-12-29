@@ -81,6 +81,7 @@ services:
       context: web
       args:
         VITE_MAP_TILE_URL: ${VITE_MAP_TILE_URL:-}
+        VITE_GOOGLE_MAPS_KEY: ${VITE_GOOGLE_MAPS_KEY:-}
     environment:
       IDENTITY_UPSTREAM: identity:4000
       COMMERCE_UPSTREAM: commerce:8080

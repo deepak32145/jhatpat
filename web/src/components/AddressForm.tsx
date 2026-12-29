@@ -1,25 +1,24 @@
 import { useMutation } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { ApiError, api } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.ts';
 import { useLocation } from '../lib/location.ts';
 import type { Address } from '../lib/types.ts';
 import { ErrorText } from './Feedback.tsx';
-import { Map } from './Map.tsx';
+import { PlacePicker, type Picked } from './PlacePicker.tsx';
 
 export function AddressForm({ onSaved, onCancel }: { onSaved(a: Address): void; onCancel?: () => void }) {
   const place = useLocation((s) => s.place);
-  const [pin, setPin] = useState({ lat: place?.lat ?? 28.443, lng: place?.lng ?? 77.0667 });
-  const markers = useMemo(() => [{ id: 'pin', ...pin, icon: '📍', label: 'Delivery point' }], [pin]);
+  const [pin, setPin] = useState<Picked>({ lat: place?.lat ?? 28.443, lng: place?.lng ?? 77.0667 });
 
   const save = useMutation({
     mutationFn: async (form: FormData) => {
-      const text = (name: string) => String(form.get(name) ?? '').trim();
+      const text = (name: string) => String(form.get(name)).trim();
       // Refuses a pin nobody delivers to before the address is saved.
       await api(`/commerce/stores/nearest?lat=${pin.lat}&lng=${pin.lng}`);
       const created = await api<Address>('/identity/me/addresses', {
         method: 'POST',
-        body: { label: text('label'), line1: text('line1'), line2: text('line2'), landmark: text('landmark'), ...pin },
+        body: { label: text('label'), line1: text('line1'), line2: text('line2'), landmark: text('landmark'), lat: pin.lat, lng: pin.lng },
       });
       const user = useAuth.getState().user;
       if (!user) throw new ApiError(401, 'UNAUTHORIZED', 'Please sign in again.');
@@ -37,8 +36,13 @@ export function AddressForm({ onSaved, onCancel }: { onSaved(a: Address): void; 
         save.mutate(new FormData(e.currentTarget));
       }}
     >
-      <p className="text-sm text-muted">Tap the map to place the pin at your door.</p>
-      <Map label="Map for choosing the delivery point" markers={markers} onPick={(lat, lng) => setPin({ lat, lng })} />
+      <p className="text-sm text-muted">Find your area, then tap the map to place the pin at your door.</p>
+      <PlacePicker
+        mapLabel="Map for choosing the delivery point"
+        value={pin}
+        onChange={setPin}
+        pin={{ icon: '📍', label: 'Delivery point' }}
+      />
       <fieldset className="flex gap-4">
         <legend className="mb-1 font-medium">Save as</legend>
         {['Home', 'Work', 'Other'].map((l, i) => (

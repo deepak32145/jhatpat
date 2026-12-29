@@ -15,14 +15,18 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/commerce")
 class CatalogController {
     private final CatalogService catalog;
+    private final PlaceService places;
 
-    CatalogController(CatalogService catalog) {
+    CatalogController(CatalogService catalog, PlaceService places) {
         this.catalog = catalog;
+        this.places = places;
     }
 
-    record StoreView(String id, String name, String area, String city, double lat, double lng, int radiusMeters) {
-        static StoreView of(Store s) {
-            return new StoreView(s.id(), s.name(), s.area(), s.city(), s.location().getY(), s.location().getX(), s.radiusMeters());
+    /** Without a radius, the store delivers anywhere. */
+    record StoreView(String id, String name, String area, String city, double lat, double lng, Integer radiusMeters) {
+        static StoreView of(Store s, boolean anywhere) {
+            return new StoreView(s.id(), s.name(), s.area(), s.city(), s.location().getY(), s.location().getX(),
+                    anywhere ? null : s.radiusMeters());
         }
     }
 
@@ -30,16 +34,42 @@ class CatalogController {
 
     @GetMapping("/stores")
     ResponseEntity<List<StoreView>> stores() {
-        return cached(Duration.ofMinutes(5), catalog.stores().stream().map(StoreView::of).toList());
+        return cached(Duration.ofMinutes(5), catalog.stores().stream().map(this::view).toList());
     }
 
     @GetMapping("/stores/nearest")
     NearestView nearest(@RequestParam double lat, @RequestParam double lng) {
+        check(lat, lng);
+        var found = catalog.nearest(lat, lng);
+        return new NearestView(view(found.store()), found.etaMinutes());
+    }
+
+    record NearView(StoreView store, long meters, int etaMinutes, boolean serves, long itemsInStock) {}
+
+    @GetMapping("/stores/near")
+    List<NearView> near(@RequestParam double lat, @RequestParam double lng) {
+        check(lat, lng);
+        return catalog.storesNear(lat, lng).stream()
+                .map(n -> new NearView(view(n.store()), Math.round(n.meters()), n.etaMinutes(), n.serves(), n.itemsInStock()))
+                .toList();
+    }
+
+    private static void check(double lat, double lng) {
         if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) {
             throw ApiException.badRequest("BAD_LOCATION", "That location is not valid.");
         }
-        var found = catalog.nearest(lat, lng);
-        return new NearestView(StoreView.of(found.store()), found.etaMinutes());
+    }
+
+    private StoreView view(Store store) {
+        return StoreView.of(store, catalog.deliversAnywhere());
+    }
+
+    @GetMapping("/places")
+    List<PlaceService.Place> places(@RequestParam String q) {
+        if (q.strip().length() < 3 || q.length() > 100) {
+            throw ApiException.badRequest("BAD_SEARCH", "Type at least 3 letters of the place.");
+        }
+        return places.search(q);
     }
 
     @GetMapping("/categories")

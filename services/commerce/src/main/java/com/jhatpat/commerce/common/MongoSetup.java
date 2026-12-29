@@ -4,6 +4,7 @@ import com.jhatpat.commerce.catalog.Inventory;
 import com.jhatpat.commerce.catalog.Product;
 import com.jhatpat.commerce.catalog.Store;
 import com.jhatpat.commerce.order.Order;
+import com.jhatpat.commerce.order.OrderStatus;
 import com.jhatpat.commerce.order.Route;
 import java.time.Duration;
 import org.bson.Document;
@@ -60,11 +61,17 @@ class MongoSetup {
             orders.createIndex(new Index("createdAt", Direction.DESC));
             orders.createIndex(new Index("payment.gatewayOrderId", Direction.ASC).sparse());
             orders.createIndex(new Index("payment.status", Direction.ASC));
-            // One delivery at a time per rider, enforced by the database.
+            orders.createIndex(new CompoundIndexDefinition(new Document("riderId", 1).append("riderPay.at", -1)));
+            // One order at a time per rider, from accepting to delivery, enforced by the database.
             orders.createIndex(new Index("riderId", Direction.ASC)
-                    .named("one_active_delivery_per_rider")
+                    .named("one_open_order_per_rider")
                     .unique()
-                    .partial(PartialIndexFilter.of(Criteria.where("status").is("OUT_FOR_DELIVERY"))));
+                    .partial(PartialIndexFilter.of(Criteria.where("riderId").exists(true)
+                            .and("status").in(OrderStatus.WITH_RIDER.stream().map(Enum::name).sorted().toList()))));
+            // Its predecessor, from when riders accepted an order only at the store.
+            if (orders.getIndexInfo().stream().anyMatch(i -> i.getName().equals("one_active_delivery_per_rider"))) {
+                orders.dropIndex("one_active_delivery_per_rider");
+            }
         }
     }
 }

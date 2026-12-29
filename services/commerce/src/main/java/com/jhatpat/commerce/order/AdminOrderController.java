@@ -1,10 +1,10 @@
 package com.jhatpat.commerce.order;
 
 import com.jhatpat.commerce.common.ApiException;
+import com.jhatpat.commerce.common.Period;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +27,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/commerce/admin")
 class AdminOrderController {
-    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private final OrderService orders;
     private final MongoTemplate mongo;
 
@@ -64,7 +63,7 @@ class AdminOrderController {
 
     @GetMapping("/summary")
     Summary summary() {
-        var midnight = LocalDate.now(INDIA).atStartOfDay(INDIA).toInstant();
+        var midnight = LocalDate.now(Period.INDIA).atStartOfDay(Period.INDIA).toInstant();
         record Row(OrderStatus id, long count, long value) {}
         var rows = mongo.aggregate(Aggregation.newAggregation(
                         Aggregation.match(Criteria.where("createdAt").gte(midnight)),

@@ -18,6 +18,29 @@ class CatalogTest extends IntegrationTest {
     }
 
     @Test
+    void listsEveryStoreWithItsOwnStockClosestFirst() {
+        var stores = read(null, "/stores/near?lat=28.45&lng=77.07").body();
+        assertThat(stores.size()).isEqualTo(10);
+        assertThat(stores.at("/0/store/id").asString()).isEqualTo(STORE);
+        assertThat(stores.at("/0/serves").asBoolean()).isTrue();
+        assertThat(stores.valueStream().map(s -> s.path("meters").asInt())).isSorted();
+        var saket = stores.valueStream().filter(s -> s.at("/store/id").asString().equals("del-saket")).findFirst().orElseThrow();
+        assertThat(saket.path("serves").asBoolean()).isFalse();
+
+        stock(MILK, 0);
+        var after = read(null, "/stores/near?lat=28.45&lng=77.07").body();
+        assertThat(after.at("/0/itemsInStock").asInt()).isEqualTo(stores.at("/0/itemsInStock").asInt() - 1);
+        assertThat(after.at("/1/itemsInStock")).isEqualTo(stores.at("/1/itemsInStock"));
+        assertThat(read(null, "/stores/near?lat=NaN&lng=0").status()).isEqualTo(400);
+    }
+
+    @Test
+    void placeSearchFailsPolitely() {
+        assertThat(read(null, "/places?q=ab").status()).isEqualTo(400);
+        assertThat(read(null, "/places?q=patel nagar").code()).isEqualTo("SEARCH_UNAVAILABLE");
+    }
+
+    @Test
     void searchesByWordBeginningsAndAliases() {
         for (String q : new String[] {"mil", "MILK toned", "doodh"}) {
             var items = read(null, "/stores/" + STORE + "/products?q=" + q).body().path("items");
