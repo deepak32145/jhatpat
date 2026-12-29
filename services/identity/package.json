@@ -12,7 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "cookie": "^1.0.2",
+    "cookie": "^2.0.2",
     "express": "^5.1.0",
     "helmet": "^8.3.1",
     "ioredis": "^5.11.1",
